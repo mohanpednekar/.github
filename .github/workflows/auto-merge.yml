@@ -1,0 +1,88 @@
+# Reusable: turns on GitHub auto-merge for pull requests opened by the listed authors, so they merge
+# by themselves once every required check and review rule passes. Never for drafts, forks, outside
+# contributors, or a PR carrying the hold label (adding the label turns auto-merge back off). It only
+# arms auto-merge: the repo's branch rules still decide when, and whether, the merge happens.
+#
+# Needs the repo setting "Allow auto-merge" and a token secret. Merges made with the default
+# GITHUB_TOKEN don't start other workflows, so a push-to-main pipeline would never run; pass a
+# token (a fine-grained personal access token with Contents and Pull requests read/write on the
+# repo) as AUTO_MERGE_TOKEN. Without it the job is skipped with a notice.
+#
+# Call it from a repo with:
+#
+#   name: Auto-merge
+#   on:
+#     pull_request:
+#       types: [opened, reopened, ready_for_review, labeled, unlabeled]
+#   permissions:
+#     contents: read
+#   jobs:
+#     auto-merge:
+#       uses: mohanpednekar/.github/.github/workflows/auto-merge.yml@main
+#       with:
+#         merge-method: squash          # optional; merge | squash | rebase
+#       secrets:
+#         AUTO_MERGE_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+name: auto-merge
+
+on:
+  workflow_call:
+    inputs:
+      authors:
+        description: Comma-separated GitHub logins whose PRs get auto-merge; empty means the repo owner only
+        type: string
+        default: ''
+      merge-method:
+        description: merge, squash or rebase
+        type: string
+        default: squash
+      hold-label:
+        description: A PR with this label is left alone
+        type: string
+        default: hold
+    secrets:
+      AUTO_MERGE_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  arm:
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Enable auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHORS: ${{ inputs.authors }}
+          METHOD: ${{ inputs.merge-method }}
+          HOLD: ${{ inputs.hold-label }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          allowed=",${AUTHORS:-$OWNER},"
+          allowed="${allowed// /}"
+          case "$allowed" in
+            *",$AUTHOR,"*) ;;
+            *) echo "#$NUMBER is by $AUTHOR, who isn't on the list; leaving it alone."; exit 0 ;;
+          esac
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::AUTO_MERGE_TOKEN isn't set; auto-merge not enabled for #$NUMBER."
+            exit 0
+          fi
+          if [ -n "$HOLD" ] && jq -e --arg l "$HOLD" 'index($l) != null' <<<"$LABELS" >/dev/null; then
+            gh pr merge "$NUMBER" --repo "$REPO" --disable-auto 2>/dev/null || true
+            echo "#$NUMBER has the $HOLD label; auto-merge off."
+            exit 0
+          fi
+          case "$METHOD" in merge|squash|rebase) ;; *) echo "::error::Unknown merge-method: $METHOD"; exit 1 ;; esac
+          gh pr merge "$NUMBER" --repo "$REPO" --auto "--$METHOD"
+          echo "Auto-merge ($METHOD) on for #$NUMBER."
