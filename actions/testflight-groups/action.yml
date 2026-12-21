@@ -1,0 +1,53 @@
+name: TestFlight groups
+description: >-
+  Puts an already-uploaded iOS build into internal TestFlight groups. Never uploads, submits for
+  review or touches an external group. Pass ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 as step env.
+inputs:
+  command:
+    description: "distribute (wait for a build, then add it to the dev group) or promote-nightly (newest dev build into the nightly group)"
+    required: true
+  bundle-id:
+    description: App bundle identifier
+    required: true
+  dev-group:
+    description: Internal TestFlight group that gets every upload
+    required: true
+  nightly-group:
+    description: Internal TestFlight group for promote-nightly (automatic distribution must be off)
+    default: ''
+  version:
+    description: "distribute: marketing version (x.y.z)"
+    default: ''
+  build:
+    description: "distribute: build number"
+    default: ''
+  wait-minutes:
+    description: "distribute: minutes from the start of this step for Apple to process the build and the group to list it"
+    default: '55'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+    - shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        BUNDLE_ID: ${{ inputs.bundle-id }}
+        TESTFLIGHT_DEV_GROUP: ${{ inputs.dev-group }}
+        TESTFLIGHT_NIGHTLY_GROUP: ${{ inputs.nightly-group }}
+        VERSION: ${{ inputs.version }}
+        BUILD: ${{ inputs.build }}
+        WAIT_MINUTES: ${{ inputs.wait-minutes }}
+        SCRIPT: ${{ github.action_path }}/testflight.mjs
+      run: |
+        set -euo pipefail
+        case "$COMMAND" in
+          distribute)
+            export TESTFLIGHT_WAIT_DEADLINE=$(( $(date +%s) * 1000 + WAIT_MINUTES * 60 * 1000 ))
+            node "$SCRIPT" distribute "$VERSION" "$BUILD" ;;
+          promote-nightly)
+            node "$SCRIPT" promote-nightly ;;
+          *)
+            echo "::error::Unknown command: $COMMAND"; exit 1 ;;
+        esac

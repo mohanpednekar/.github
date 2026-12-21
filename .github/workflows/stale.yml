@@ -1,0 +1,81 @@
+# Reusable: marks issues and pull requests nobody has touched for a long time as stale, and closes
+# them if nothing happens after the warning. Any comment or update removes the mark. Issues labeled
+# community, pinned or security are never touched, nor are drafts, assigned items or ones in a
+# milestone; a caller can add its own labels to the list.
+#
+# Call it from a repo with:
+#
+#   name: Stale cleanup
+#   on:
+#     schedule:
+#       - cron: '17 2 * * 1'   # weekly
+#     workflow_dispatch:
+#   permissions:
+#     contents: read
+#   jobs:
+#     stale:
+#       uses: mohanpednekar/.github/.github/workflows/stale.yml@main
+#       permissions:
+#         actions: write
+#         issues: write
+#         pull-requests: write
+name: stale
+
+on:
+  workflow_call:
+    inputs:
+      days-before-issue-stale:
+        type: number
+        default: 120
+      days-before-pr-stale:
+        type: number
+        default: 60
+      days-before-close:
+        description: Days after the stale warning before closing
+        type: number
+        default: 30
+      exempt-labels:
+        description: Comma-separated labels that are never marked stale
+        type: string
+        default: community,pinned,security
+      extra-exempt-labels:
+        description: More comma-separated labels to exempt, on top of exempt-labels
+        type: string
+        default: ''
+      dry-run:
+        description: Log what would change without labeling or closing anything
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write # the action's state cache, so a run that hits operations-per-run resumes next time
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/stale@v11
+        with:
+          days-before-issue-stale: ${{ inputs.days-before-issue-stale }}
+          days-before-pr-stale: ${{ inputs.days-before-pr-stale }}
+          days-before-close: ${{ inputs.days-before-close }}
+          stale-issue-label: stale
+          stale-pr-label: stale
+          stale-issue-message: >-
+            Nobody has touched this issue for a while, so it's marked stale. It will close in
+            ${{ inputs.days-before-close }} days unless someone comments or updates it.
+          stale-pr-message: >-
+            Nobody has touched this pull request for a while, so it's marked stale. It will close in
+            ${{ inputs.days-before-close }} days unless someone comments or pushes to it.
+          close-issue-reason: not_planned
+          exempt-issue-labels: ${{ inputs.exempt-labels }}${{ inputs.extra-exempt-labels != '' && ',' || '' }}${{ inputs.extra-exempt-labels }}
+          exempt-pr-labels: ${{ inputs.exempt-labels }}${{ inputs.extra-exempt-labels != '' && ',' || '' }}${{ inputs.extra-exempt-labels }}
+          exempt-draft-pr: true
+          exempt-all-assignees: true
+          exempt-all-milestones: true
+          operations-per-run: 100
+          debug-only: ${{ inputs.dry-run }}

@@ -1,0 +1,153 @@
+# Reusable: merges pull requests opened by the listed authors once the repo's CI has passed on their
+# latest commit, using GitHub auto-merge so the repo's own branch rules (reviews, resolved threads,
+# code scanning) still have the last word. Never for drafts, forks, outside contributors, or a PR
+# carrying the hold label.
+#
+# On every call it looks at the PR as it is now: if it's eligible and every named CI workflow has
+# succeeded on its head commit, auto-merge is turned on; otherwise it's turned off. So a new push
+# turns it off until CI passes again, and adding the hold label turns it off.
+#
+# Needs the repo setting "Allow auto-merge" and a token secret. Merges made with the default
+# GITHUB_TOKEN don't start other workflows, so a push-to-main pipeline would never run; pass a
+# token (a fine-grained personal access token on the repo with Contents and Pull requests
+# read/write, and Actions read) as AUTO_MERGE_TOKEN. Without it the job does nothing but print a notice.
+#
+# Call it from a repo with:
+#
+#   name: Auto-merge
+#   on:
+#     workflow_run:
+#       workflows: [CI]
+#       types: [completed]
+#     pull_request:
+#       types: [synchronize, labeled, unlabeled, ready_for_review, converted_to_draft]
+#   permissions:
+#     contents: read
+#   jobs:
+#     auto-merge:
+#       uses: mohanpednekar/.github/.github/workflows/auto-merge.yml@main
+#       with:
+#         ci-workflows: CI              # names of the workflows that must pass, comma-separated
+#         merge-method: squash          # merge | squash | rebase
+#       secrets:
+#         AUTO_MERGE_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+name: auto-merge
+
+on:
+  workflow_call:
+    inputs:
+      ci-workflows:
+        description: Comma-separated names of the workflows that must succeed on the PR's head commit
+        type: string
+        required: true
+      authors:
+        description: Comma-separated GitHub logins whose PRs get auto-merge; empty means the repo owner only
+        type: string
+        default: ''
+      merge-method:
+        description: merge, squash or rebase
+        type: string
+        default: squash
+      hold-label:
+        description: A PR with this label never gets auto-merge
+        type: string
+        default: hold
+    secrets:
+      AUTO_MERGE_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    concurrency:
+      group: auto-merge-${{ github.repository }}-${{ github.event.pull_request.number || github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Turn auto-merge on or off
+        env:
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+          CI_WORKFLOWS: ${{ inputs.ci-workflows }}
+          AUTHORS: ${{ inputs.authors }}
+          METHOD: ${{ inputs.merge-method }}
+          HOLD: ${{ inputs.hold-label }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::AUTO_MERGE_TOKEN isn't set; auto-merge is left alone."
+            exit 0
+          fi
+          case "$METHOD" in merge|squash|rebase) ;; *) echo "::error::Unknown merge-method: $METHOD"; exit 1 ;; esac
+
+          numbers="$PR_NUMBER"
+          if [ -z "$numbers" ]; then
+            # workflow_run: PRs from this repo whose head is the commit CI ran on.
+            numbers="$(jq -r '.[].number' <<<"$RUN_PRS")"
+          fi
+          if [ -z "$numbers" ]; then
+            echo "No pull request from this repository for this run."
+            exit 0
+          fi
+
+          allowed=",${AUTHORS:-$OWNER},"
+          allowed="${allowed// /}"
+
+          for n in $numbers; do
+            pr="$(gh api "repos/$REPO/pulls/$n")"
+            state="$(jq -r .state <<<"$pr")"
+            author="$(jq -r .user.login <<<"$pr")"
+            draft="$(jq -r .draft <<<"$pr")"
+            head_repo="$(jq -r '.head.repo.full_name // ""' <<<"$pr")"
+            sha="$(jq -r .head.sha <<<"$pr")"
+            armed="$(jq -r '.auto_merge != null' <<<"$pr")"
+            held="$(jq -r --arg l "$HOLD" '[.labels[].name] | index($l) != null' <<<"$pr")"
+
+            reason=""
+            if [ "$state" != open ]; then echo "#$n is $state."; continue; fi
+            case "$allowed" in *",$author,"*) ;; *) reason="it's by $author, who isn't on the list" ;; esac
+            [ -z "$reason" ] && [ "$head_repo" != "$REPO" ] && reason="it comes from a fork"
+            [ -z "$reason" ] && [ "$draft" = true ] && reason="it's a draft"
+            [ -z "$reason" ] && [ -n "$HOLD" ] && [ "$held" = true ] && reason="it has the $HOLD label"
+
+            if [ -z "$reason" ]; then
+              if ! runs="$(gh api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100")"; then
+                echo "::error::Can't list workflow runs for #$n; AUTO_MERGE_TOKEN needs Actions read."
+                exit 1
+              fi
+              IFS=',' read -r -a names <<<"$CI_WORKFLOWS"
+              for name in "${names[@]}"; do
+                name="$(echo "$name" | xargs)"
+                [ -z "$name" ] && continue
+                conclusion="$(WF="$name" jq -r '[.workflow_runs[]? | select(.name == env.WF)]
+                  | sort_by(.created_at) | last | if . == null then "missing" else (.conclusion // "still running") end' <<<"$runs")"
+                if [ "$conclusion" != success ]; then
+                  reason="$name is $conclusion on ${sha:0:7}"
+                  break
+                fi
+              done
+            fi
+
+            if [ -n "$reason" ]; then
+              if [ "$armed" = true ]; then
+                gh pr merge "$n" --repo "$REPO" --disable-auto
+                echo "Auto-merge off for #$n: $reason."
+              else
+                echo "#$n left alone: $reason."
+              fi
+            elif [ "$armed" = true ]; then
+              echo "#$n already has auto-merge on."
+            else
+              gh pr merge "$n" --repo "$REPO" --auto "--$METHOD" --match-head-commit "$sha"
+              echo "Auto-merge ($METHOD) on for #$n at ${sha:0:7}."
+            fi
+          done

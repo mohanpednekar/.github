@@ -1,0 +1,320 @@
+# Reusable: uploads a native iOS app (Xcode project, automatic cloud signing through an App Store
+# Connect API key) to TestFlight and keeps two internal groups filled. Nothing here submits to the
+# App Store or adds external testers; production releases stay a manual human decision.
+#
+# What it does depends on the event that started the caller:
+# - workflow_run (a green CI run on a push to the branch) or workflow_dispatch: archive that exact
+#   commit, upload it (internal testing only unless internal-only is false), wait for Apple to process
+#   it and add it to dev-group. Skipped when the branch has moved on (only the newest commit ships).
+# - schedule: add the newest valid build in dev-group to nightly-group. No rebuild.
+# Automatic runs are skipped (not failed) until the secrets exist.
+#
+# The caller keeps its own triggers, names and extras. Call it from a repo with:
+#
+#   name: TestFlight
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         internal_only: { type: boolean, default: true }
+#     workflow_run:
+#       workflows: [CI]
+#       branches: [main]
+#       types: [completed]
+#     schedule:
+#       - cron: '7 0 * * *'
+#   permissions:
+#     contents: read
+#   jobs:
+#     testflight:
+#       uses: mohanpednekar/.github/.github/workflows/ios-testflight.yml@main
+#       with:
+#         project: ios/App.xcodeproj
+#         scheme: App
+#         bundle-id: com.example.app
+#         version-file: ios/project.yml
+#         dev-group: App Dev
+#         nightly-group: App Nightly
+#         internal-only: ${{ github.event_name != 'workflow_dispatch' || inputs.internal_only }}
+#       secrets: inherit   # ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID
+name: ios-testflight
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: Path to the .xcodeproj
+        type: string
+        required: true
+      scheme:
+        description: Scheme to archive
+        type: string
+        required: true
+      bundle-id:
+        description: App bundle identifier
+        type: string
+        required: true
+      version-file:
+        description: File holding a MARKETING_VERSION line (XcodeGen project.yml, .xcconfig or project.pbxproj)
+        type: string
+        required: true
+      dev-group:
+        description: Internal TestFlight group that gets every upload
+        type: string
+        required: true
+      nightly-group:
+        description: Internal TestFlight group the schedule fills (automatic distribution off); empty skips it
+        type: string
+        default: ''
+      override-bundle-id:
+        description: Pass bundle-id to xcodebuild for every target; turn off for apps with extensions, which keep their own IDs
+        type: boolean
+        default: true
+      xcodegen-dir:
+        description: Run XcodeGen in this directory before archiving; empty skips it
+        type: string
+        default: ''
+      branch:
+        description: The only branch that ships
+        type: string
+        default: main
+      runner:
+        description: macOS runner label for the archive
+        type: string
+        default: macos-latest
+      min-sdk:
+        description: Lowest iOS SDK major version App Store Connect accepts
+        type: string
+        default: '26'
+      internal-only:
+        description: Upload as internal testing only
+        type: boolean
+        default: true
+      wait-minutes:
+        description: Minutes for Apple to process the build and the dev group to list it
+        type: number
+        default: 55
+    secrets:
+      ASC_KEY_ID:
+        required: false
+      ASC_ISSUER_ID:
+        required: false
+      ASC_KEY_P8:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+
+permissions: {}
+
+jobs:
+  plan:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == inputs.branch &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      upload: ${{ steps.plan.outputs.upload }}
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Pick the commit to ship
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BRANCH: ${{ inputs.branch }}
+          VERSION_FILE: ${{ inputs.version-file }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          HAS_SECRETS: ${{ secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8 != '' && secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_SECRETS" != true ]; then
+            if [ "$EVENT" = workflow_dispatch ]; then
+              echo "::error::Missing ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 or APPLE_TEAM_ID"
+              exit 1
+            fi
+            echo "::notice::TestFlight secrets aren't set yet; skipping the automatic upload."
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$REF" != "refs/heads/$BRANCH" ]; then
+            echo "::error::Uploads run only from $BRANCH."
+            exit 1
+          fi
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)"
+          if [ "$RUN_SHA" != "$head" ]; then
+            echo "::notice::$BRANCH has moved on to $head; the newer commit's CI run will ship it."
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="$(gh api "repos/$GITHUB_REPOSITORY/contents/$VERSION_FILE?ref=$head" --jq .content |
+            base64 --decode | sed -n 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*[:=][[:space:]]*//p' |
+            head -n 1 | tr -d "\"'; \r")"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Could not read MARKETING_VERSION (x.y.z) from $VERSION_FILE"
+            exit 1
+          fi
+          { echo "upload=true"; echo "sha=$head"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+
+  upload:
+    needs: plan
+    if: needs.plan.outputs.upload == 'true'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    # One upload at a time per repo; a newer pending upload replaces an older pending one.
+    concurrency:
+      group: ios-testflight-upload-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      build: ${{ steps.number.outputs.build }}
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      BUNDLE_ID: ${{ inputs.bundle-id }}
+      PROJECT: ${{ inputs.project }}
+      SCHEME: ${{ inputs.scheme }}
+      INTERNAL_ONLY: ${{ inputs.internal-only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Build number
+        id: number
+        # Runs of the calling workflow count up, so every upload gets a higher number.
+        run: echo "build=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Install App Store Connect API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          umask 077
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY_PATH"
+          echo "KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      - name: Generate Xcode project
+        if: inputs.xcodegen-dir != ''
+        env:
+          XCODEGEN_DIR: ${{ inputs.xcodegen-dir }}
+        run: |
+          brew install xcodegen
+          cd "$XCODEGEN_DIR" && xcodegen generate
+
+      - name: Verify upload SDK
+        env:
+          MIN_SDK: ${{ inputs.min-sdk }}
+        run: |
+          xcodebuild -version
+          sdk_major="$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)"
+          test "$sdk_major" -ge "$MIN_SDK"
+
+      - name: Archive
+        env:
+          BUILD_NUMBER: ${{ steps.number.outputs.build }}
+          OVERRIDE_BUNDLE_ID: ${{ inputs.override-bundle-id }}
+        run: |
+          set -o pipefail
+          bundle_args=()
+          if [ "$OVERRIDE_BUNDLE_ID" = true ]; then bundle_args=(PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID"); fi
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" "${bundle_args[@]}" \
+            archive | tail -n 80
+
+      - name: Export and upload to App Store Connect
+        env:
+          BUILD_NUMBER: ${{ steps.number.outputs.build }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>testFlightInternalTestingOnly</key><${INTERNAL_ONLY}/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            | tail -n 60
+          # shellcheck disable=SC2016 # the backticks are Markdown, not a command
+          printf 'Uploaded %s (%s) from `%s` (internal only: %s).\n' \
+            "$VERSION" "$BUILD_NUMBER" "$(git rev-parse HEAD)" "$INTERNAL_ONLY" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up signing key
+        if: always()
+        run: |
+          if [ -n "${KEY_PATH:-}" ]; then rm -f -- "$KEY_PATH"; fi
+
+  distribute:
+    needs: [plan, upload]
+    if: needs.upload.result == 'success'
+    runs-on: ubuntu-latest
+    # The action gives up at wait-minutes; this is only a backstop.
+    timeout-minutes: 120
+    permissions: {}
+    steps:
+      - name: Add the build to the internal dev group
+        uses: mohanpednekar/.github/actions/testflight-groups@main
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        with:
+          command: distribute
+          bundle-id: ${{ inputs.bundle-id }}
+          dev-group: ${{ inputs.dev-group }}
+          version: ${{ needs.plan.outputs.version }}
+          build: ${{ needs.upload.outputs.build }}
+          wait-minutes: ${{ inputs.wait-minutes }}
+
+  nightly:
+    if: github.event_name == 'schedule' && github.ref == format('refs/heads/{0}', inputs.branch) && inputs.nightly-group != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check secrets
+        id: secrets
+        env:
+          HAS_SECRETS: ${{ secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8 != '' }}
+        run: |
+          if [ "$HAS_SECRETS" != true ]; then echo "::notice::TestFlight secrets aren't set yet; nothing to promote."; fi
+          echo "ok=$HAS_SECRETS" >> "$GITHUB_OUTPUT"
+      - name: Add the newest dev build to the nightly group
+        if: steps.secrets.outputs.ok == 'true'
+        uses: mohanpednekar/.github/actions/testflight-groups@main
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        with:
+          command: promote-nightly
+          bundle-id: ${{ inputs.bundle-id }}
+          dev-group: ${{ inputs.dev-group }}
+          nightly-group: ${{ inputs.nightly-group }}
