@@ -26,17 +26,17 @@ Small, obvious fixes (review nits, typos, import style) need no go-ahead.
 
 ## Pull requests
 
-- Always open a PR after pushing a branch, without asking. Open it as a draft while known work is pending,
-  and mark it ready the moment it is finished: a draft is never reviewed or merged.
+- Always open a PR after pushing a branch, without asking. Open it as a draft, and mark it ready the moment
+  it is finished and its head has an adversarial `APPROVE` (below): a draft is never merged.
 - Write the description as Before / After in plain language, then a short How. Use the repo's PR template
   when it has one.
 - **Adversarial review on every PR.** After the final commit (nothing further planned, local checks
   green), run the `basics:code-reviewer` agent (or the repo's own adversarial reviewer, if it defines
-  one) against that head commit, and post the marker it ends with as a PR comment:
-  `<!-- adversarial-review sha=<full-head-oid> verdict=APPROVE|NEEDS_CHANGES|BLOCK -->`.
+  one) against that head commit, and post its verdict as a PR comment in this marker format, even if
+  that reviewer doesn't print it: `<!-- adversarial-review sha=<full-head-oid> verdict=APPROVE|NEEDS_CHANGES|BLOCK -->`.
   `APPROVE`: mark the PR ready. `NEEDS_CHANGES` or `BLOCK`: fix what it confirms, then review the new
   head again. A new commit needs a new review, so the marker always matches the current head. This is
-  on top of any automated review the repo runs in CI.
+  on top of any automated review the repo runs in CI. The marker is a record, not a GitHub approval.
 - Once anything is pushed to an open PR, stay on it: check CI and every review comment, human or bot.
   Fix small, clear items directly; ask first when one is ambiguous or architecturally significant.
   Repeat until CI is green and nothing actionable is left.

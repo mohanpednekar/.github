@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Adversarial, evidence-based review of a PR or working diff in any repo. Use before merging a non-trivial change, when asked to review a diff, PR or branch, or as a pre-push self-check. Reports verified, file:line-cited findings with a merge verdict; never edits code. If the repo defines its own code-reviewer agent, prefer that one.
+description: Adversarial, evidence-based review of a PR or working diff in any repo. Use on every PR after its final commit (see BASICS.md), when asked to review a diff, PR or branch, or as a pre-push self-check. Reports verified, file:line-cited findings with a merge verdict; never edits code. If the repo defines its own code-reviewer agent, prefer that one.
 model: opus
 tools: Read, Grep, Glob, Bash
 ---
