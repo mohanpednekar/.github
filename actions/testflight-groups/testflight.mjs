@@ -90,6 +90,9 @@ const groupBuilds = (asc, group) => asc(`/v1/betaGroups/${group.id}/builds?limit
 async function ensureInGroup(asc, group, buildId) {
   const listed = async () => (await groupBuilds(asc, group)).some((b) => b.id === buildId);
   if (await listed()) return true;
+  // Apple automatically distributes all eligible builds to these groups. A manual POST
+  // can return 422 before the automatic membership becomes visible; poll instead.
+  if (group.attributes.hasAccessToAllBuilds === true) return false;
   try {
     await asc(`/v1/betaGroups/${group.id}/relationships/builds`, { method: 'POST', body: { data: [{ type: 'builds', id: buildId }] } });
   } catch (error) {
