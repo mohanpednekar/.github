@@ -13,6 +13,7 @@ commands and overrides in its own files; where the two differ, the repo wins.
 | `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `SUPPORT.md`, `FUNDING.yml` | Default community health files | Automatic for any public repo of mine without its own |
 | `.github/workflows/` | CI for this repo; reusable workflows go here too | `uses: mohanpednekar/.github/.github/workflows/<name>.yml@main` |
 | `.github/workflows/label-community-issues.yml` | Labels issues from anyone outside a repo's maintainers `community` (bots excluded); a manual run labels existing open issues | A small caller workflow, shown at the top of the file |
+| `.github/workflows/cross-review.yml` | Claude and Codex review each other's PRs (one adversarial review per PR when it's ready, normal reviews otherwise) and report a pass/fail check, `cross-review / verdict`, to require in a ruleset. Needs `OPENAI_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`) as Actions secrets | A small caller workflow, shown at the top of the file |
 
 The defaults follow GitHub's [default community health files](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file)
 convention: GitHub uses a file from here only when a repo has no file of that kind of its own (in its
