@@ -9,8 +9,8 @@
 #
 # Needs the repo setting "Allow auto-merge" and a token secret. Merges made with the default
 # GITHUB_TOKEN don't start other workflows, so a push-to-main pipeline would never run; pass a
-# token (a fine-grained personal access token with Contents and Pull requests read/write on the
-# repo) as AUTO_MERGE_TOKEN. Without it the job does nothing but print a notice.
+# token (a fine-grained personal access token on the repo with Contents and Pull requests
+# read/write, and Actions read) as AUTO_MERGE_TOKEN. Without it the job does nothing but print a notice.
 #
 # Call it from a repo with:
 #
@@ -120,11 +120,14 @@ jobs:
             [ -z "$reason" ] && [ -n "$HOLD" ] && [ "$held" = true ] && reason="it has the $HOLD label"
 
             if [ -z "$reason" ]; then
+              if ! runs="$(gh api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100")"; then
+                echo "::error::Can't list workflow runs for #$n; AUTO_MERGE_TOKEN needs Actions read."
+                exit 1
+              fi
               IFS=',' read -r -a names <<<"$CI_WORKFLOWS"
               for name in "${names[@]}"; do
                 name="$(echo "$name" | xargs)"
                 [ -z "$name" ] && continue
-                runs="$(gh api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" 2>/dev/null || echo '{}')"
                 conclusion="$(WF="$name" jq -r '[.workflow_runs[]? | select(.name == env.WF)]
                   | sort_by(.created_at) | last | if . == null then "missing" else (.conclusion // "still running") end' <<<"$runs")"
                 if [ "$conclusion" != success ]; then

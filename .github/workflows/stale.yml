@@ -16,6 +16,7 @@
 #     stale:
 #       uses: mohanpednekar/.github/.github/workflows/stale.yml@main
 #       permissions:
+#         actions: write
 #         issues: write
 #         pull-requests: write
 name: stale
@@ -53,6 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: write # the action's state cache, so a run that hits operations-per-run resumes next time
       issues: write
       pull-requests: write
     steps:
