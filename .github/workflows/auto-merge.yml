@@ -12,6 +12,9 @@
 # token (a fine-grained personal access token on the repo with Contents and Pull requests
 # read/write, and Actions read) as AUTO_MERGE_TOKEN. Without it the job does nothing but print a notice.
 #
+# Callers should use pull_request_target rather than pull_request: it runs the default branch's copy of
+# the caller, so a PR can't change its own exclusions. This workflow never checks out PR code.
+#
 # Call it from a repo with:
 #
 #   name: Auto-merge
@@ -19,7 +22,7 @@
 #     workflow_run:
 #       workflows: [CI]
 #       types: [completed]
-#     pull_request:
+#     pull_request_target:   # the base branch's copy runs, so a PR can't loosen its own rules
 #       types: [synchronize, labeled, unlabeled, ready_for_review, converted_to_draft]
 #   permissions:
 #     contents: read
@@ -71,7 +74,7 @@ permissions: {}
 jobs:
   auto-merge:
     if: >-
-      github.event_name == 'pull_request' ||
+      github.event_name == 'pull_request' || github.event_name == 'pull_request_target' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 5
