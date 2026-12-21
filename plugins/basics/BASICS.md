@@ -30,8 +30,13 @@ Small, obvious fixes (review nits, typos, import style) need no go-ahead.
   and mark it ready the moment it is finished: a draft is never reviewed or merged.
 - Write the description as Before / After in plain language, then a short How. Use the repo's PR template
   when it has one.
-- Before calling a non-trivial PR finished, run the `basics:code-reviewer` agent (or the repo's own
-  reviewer, if it defines one) against the head commit and fix what it confirms.
+- **Adversarial review on every PR.** After the final commit (nothing further planned, local checks
+  green), run the `basics:code-reviewer` agent (or the repo's own adversarial reviewer, if it defines
+  one) against that head commit, and post the marker it ends with as a PR comment:
+  `<!-- adversarial-review sha=<full-head-oid> verdict=APPROVE|NEEDS_CHANGES|BLOCK -->`.
+  `APPROVE`: mark the PR ready. `NEEDS_CHANGES` or `BLOCK`: fix what it confirms, then review the new
+  head again. A new commit needs a new review, so the marker always matches the current head. This is
+  on top of any automated review the repo runs in CI.
 - Once anything is pushed to an open PR, stay on it: check CI and every review comment, human or bot.
   Fix small, clear items directly; ask first when one is ambiguous or architecturally significant.
   Repeat until CI is green and nothing actionable is left.
@@ -46,8 +51,9 @@ Small, obvious fixes (review nits, typos, import style) need no go-ahead.
 
 ## Shipping
 
-- Default to shipping: once the requested behavior is delivered and every required check passes, merge
-  rather than hold for polish. Leftovers become a follow-up PR.
+- Default to shipping: once the requested behavior is delivered, every required check passes and the
+  current head has an adversarial `APPROVE` marker, merge rather than hold for polish. Leftovers become
+  a follow-up PR.
 - What a merge ships to is the repo's business (its `CLAUDE.md` says). Releasing to production, an app
   store or any public channel always needs the owner's explicit word.
 
