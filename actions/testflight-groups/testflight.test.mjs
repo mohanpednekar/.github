@@ -63,3 +63,22 @@ test('distribute names the newest group build on timeout', async () => {
   await assert.rejects(distribute(asc, { BUNDLE_ID: 'b' }, '0.1', '9'), /exact version/);
   await assert.rejects(distribute(asc, { BUNDLE_ID: 'b' }, '0.1.0', '9'), /Missing TESTFLIGHT_DEV_GROUP/);
 });
+
+test('automatic Dev group waits for Apple membership without manual POST', async () => {
+  const calls = [];
+  const original = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => original(fn, 0);
+  let reads = 0;
+  const asc = async (path, { method = 'GET' } = {}) => {
+    calls.push(method);
+    if (path.startsWith('/v1/apps?')) return [{ id: 'app' }];
+    if (path.includes('/betaGroups?')) return [{ id: 'dev', attributes: { name: 'Example Dev', isInternalGroup: true, hasAccessToAllBuilds: true } }];
+    if (path.startsWith('/v1/betaGroups/dev/builds')) return ++reads === 1 ? [] : [build('9', 'VALID', '2026-12-21T00:00:00Z')];
+    return [build('9', 'VALID', '2026-12-21T00:00:00Z')];
+  };
+  try {
+    await distribute(asc, { BUNDLE_ID: 'b', TESTFLIGHT_DEV_GROUP: 'Example Dev' }, '0.1.0', '9');
+    assert.equal(reads, 2);
+    assert.ok(calls.every(method => method === 'GET'));
+  } finally { globalThis.setTimeout = original; }
+});
