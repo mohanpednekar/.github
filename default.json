@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Shared Renovate preset for every repo: one weekly PR for minor and patch updates, a PR of its own for each major. Use it with \"extends\": [\"github>mohanpednekar/.github\"] in a repo's renovate.json.",
+  "extends": [
+    "config:recommended"
+  ],
+  "timezone": "Asia/Kolkata",
+  "schedule": [
+    "before 9am on monday"
+  ],
+  "minimumReleaseAge": "7 days",
+  "labels": [
+    "dependencies"
+  ],
+  "prConcurrentLimit": 5,
+  "packageRules": [
+    {
+      "description": "One PR a week for all minor and patch updates (stable versions only)",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "matchCurrentVersion": "!/^v?0\\./",
+      "groupName": "minor and patch updates",
+      "groupSlug": "minor-patch"
+    }
+  ]
+}
