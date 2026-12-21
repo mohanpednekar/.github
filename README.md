@@ -18,6 +18,7 @@ commands and overrides in its own files; where the two differ, the repo wins.
 | `default.json` | Renovate preset: one weekly PR for minor and patch updates, one PR per major, updates at least 7 days old | `renovate.json` with `"extends": ["github>mohanpednekar/.github"]`, and the Renovate GitHub app installed |
 | `.github/workflows/release-drafter.yml` + `.github/release-drafter.yml` | Keeps a draft release up to date with merged PRs, grouped by title prefix and label; never publishes | A caller workflow on push to `main` |
 | `.github/workflows/stale.yml` | Marks issues untouched for 120 days and PRs for 60 days stale and closes them 30 days later; skips `community`, `pinned`, `security`, drafts, assigned and milestoned items | A weekly caller workflow; `extra-exempt-labels` adds the repo's own |
+| `.github/workflows/cross-review.yml` | Claude and Codex review each other's PRs (one adversarial review per PR when it's ready, normal reviews otherwise) and report a pass/fail commit status, `cross-review`, to require in a ruleset. Needs `OPENAI_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`) as Actions secrets | A small caller workflow, shown at the top of the file |
 
 The defaults follow GitHub's [default community health files](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file)
 convention: GitHub uses a file from here only when a repo has no file of that kind of its own (in its
