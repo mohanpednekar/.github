@@ -1,0 +1,74 @@
+# Reusable: labels issues opened by anyone outside a repo's owner, members and collaborators
+# (bots excluded), so community issues can be filtered with one label across all repos.
+#
+# Call it from a repo with:
+#
+#   name: Label community issues
+#   on:
+#     issues:
+#       types: [opened]
+#     workflow_dispatch:   # run by hand once to label existing open issues
+#   permissions:
+#     issues: write
+#   jobs:
+#     label:
+#       uses: mohanpednekar/.github/.github/workflows/label-community-issues.yml@main
+name: label-community-issues
+
+on:
+  workflow_call:
+    inputs:
+      label:
+        description: Label to apply
+        type: string
+        default: community
+
+permissions: {}
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Label issues from outside contributors
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          LABEL: ${{ inputs.label }}
+          EVENT_NAME: ${{ github.event_name }}
+          NUMBER: ${{ github.event.issue.number }}
+          ASSOC: ${{ github.event.issue.author_association }}
+          USER_TYPE: ${{ github.event.issue.user.type }}
+        run: |
+          set -euo pipefail
+          is_community() { # $1 author_association, $2 user type
+            [ "$2" != "Bot" ] && case "$1" in OWNER|MEMBER|COLLABORATOR) false ;; *) true ;; esac
+          }
+          add_label() { # $1 issue number; REST only, so no GraphQL scopes are needed
+            gh api -X POST "repos/$REPO/issues/$1/labels" -f "labels[]=$LABEL" --silent
+          }
+          gh api -X POST "repos/$REPO/labels" -f name="$LABEL" -f color=0E8A16 \
+            -f description="Opened by someone outside the maintainers" --silent >/dev/null 2>&1 || true
+          if [ "$EVENT_NAME" = "issues" ]; then
+            if is_community "$ASSOC" "$USER_TYPE"; then
+              add_label "$NUMBER"
+              echo "Labeled #$NUMBER"
+            else
+              echo "#$NUMBER is from a maintainer or bot; nothing to do"
+            fi
+          else
+            # Backfill: every open issue (pull requests excluded). A failed edit fails the run at the end.
+            failed=0
+            gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
+              --jq '.[] | select(.pull_request == null) | "\(.number) \(.author_association) \(.user.type)"' |
+            {
+              while read -r n assoc type; do
+                if is_community "$assoc" "$type"; then
+                  if add_label "$n"; then echo "Labeled #$n"; else echo "::error::Could not label #$n"; failed=1; fi
+                fi
+              done
+              exit "$failed"
+            }
+          fi
