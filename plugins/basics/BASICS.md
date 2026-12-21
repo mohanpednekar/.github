@@ -68,5 +68,6 @@ debugging). Agent files carry a matching `model:` field.
 
 `CLAUDE.md` loads into every session, so every line costs on every run. Keep it to current behavior
 and conventions; move history and rationale to docs it points at. The `basics:optimize-ai-files` skill
-trims these files without changing what they instruct. Rules that apply to every repo belong in
+trims these files without changing what they instruct. Wherever a repo has its own agent or skill of the
+same purpose, use the repo's. Rules that apply to every repo belong in
 `mohanpednekar/.github`, not in a repo's own files.
