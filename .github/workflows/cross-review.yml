@@ -27,8 +27,7 @@
 # The caller must use `pull_request_target`, so the gate itself always comes from the base branch and a
 # PR can't edit the workflow that reviews it. The PR's code is only read, never run: its agent config
 # (hooks, settings, plugins) is removed and every CLAUDE.md/AGENTS.md (and .local/.override variant)
-# comes from the base branch before a
-# reviewer starts, and the reviewers get a read-only token.
+# comes from the base branch before a reviewer starts, and the reviewers get a read-only token.
 # A PR that changes workflows can still add its own workflow that posts a fake status, so the comment
 # says to check those by hand.
 #
