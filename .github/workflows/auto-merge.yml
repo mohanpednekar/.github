@@ -157,16 +157,21 @@ jobs:
               done
             fi
             if [ -z "$reason" ] && [ "${#path_globs[@]}" -gt 0 ]; then
-              files="$(gh api --paginate "repos/$REPO/pulls/$n/files?per_page=100" --jq '.[].filename')"
+              # One line per changed file: its path, and its old path when it was renamed.
+              files="$(gh api --paginate "repos/$REPO/pulls/$n/files?per_page=100" \
+                --jq '.[] | [.filename, (.previous_filename // "")] | @tsv')"
               listed="$(grep -c . <<<"$files" || true)"
               if [ "$listed" -lt "$changed" ]; then
                 # GitHub lists at most 3,000 files; an excluded one could be among the rest.
                 reason="GitHub listed only $listed of its $changed changed files"
               fi
-              [ -z "$reason" ] && while IFS= read -r f; do
-                for g in "${path_globs[@]}"; do
-                  # shellcheck disable=SC2053 # $g is a glob on purpose
-                  [ -n "$f" ] && [[ "$f" == $g ]] && { reason="it changes $f"; break 2; }
+              [ -z "$reason" ] && while IFS=$'\t' read -r f old; do
+                for path in "$f" "$old"; do
+                  [ -z "$path" ] && continue
+                  for g in "${path_globs[@]}"; do
+                    # shellcheck disable=SC2053 # $g is a glob on purpose
+                    [[ "$path" == $g ]] && { reason="it changes $path"; break 3; }
+                  done
                 done
               done <<<"$files"
             fi
