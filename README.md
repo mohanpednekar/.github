@@ -12,6 +12,7 @@ commands and overrides in its own files; where the two differ, the repo wins.
 | `pull_request_template.md`, `ISSUE_TEMPLATE/` | Default PR template and issue forms (bug report, feature request) | Automatic for any public repo of mine without its own |
 | `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `SUPPORT.md`, `FUNDING.yml` | Default community health files | Automatic for any public repo of mine without its own |
 | `.github/workflows/` | CI for this repo; reusable workflows go here too | `uses: mohanpednekar/.github/.github/workflows/<name>.yml@main` |
+| `.github/workflows/label-community-issues.yml` | Labels issues from anyone outside a repo's maintainers `community` (bots excluded); a manual run labels existing open issues | A small caller workflow, shown at the top of the file |
 
 The defaults follow GitHub's [default community health files](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file)
 convention: GitHub uses a file from here only when a repo has no file of that kind of its own (in its
@@ -46,3 +47,8 @@ keeps it, and its `CLAUDE.md` says to use that one.
 - Mentions a repo's commands, files, stack, release pipeline or product: that repo's `CLAUDE.md`.
 
 CI rejects repo names in the plugin, as a reminder.
+
+## Finding community issues
+
+Every repo that calls `label-community-issues.yml` labels outside issues `community`. All of them across
+my repos: [open community issues](https://github.com/issues?q=is%3Aissue+is%3Aopen+label%3Acommunity+user%3Amohanpednekar).

@@ -1,0 +1,66 @@
+# Reusable: labels issues opened by anyone outside a repo's owner, members and collaborators
+# (bots excluded), so community issues can be filtered with one label across all repos.
+#
+# Call it from a repo with:
+#
+#   name: Label community issues
+#   on:
+#     issues:
+#       types: [opened]
+#     workflow_dispatch:   # run by hand once to label existing open issues
+#   permissions:
+#     issues: write
+#   jobs:
+#     label:
+#       uses: mohanpednekar/.github/.github/workflows/label-community-issues.yml@main
+name: label-community-issues
+
+on:
+  workflow_call:
+    inputs:
+      label:
+        description: Label to apply
+        type: string
+        default: community
+
+permissions: {}
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Label issues from outside contributors
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          LABEL: ${{ inputs.label }}
+          EVENT_NAME: ${{ github.event_name }}
+          NUMBER: ${{ github.event.issue.number }}
+          ASSOC: ${{ github.event.issue.author_association }}
+          USER_TYPE: ${{ github.event.issue.user.type }}
+        run: |
+          set -euo pipefail
+          is_community() { # $1 author_association, $2 user type
+            [ "$2" != "Bot" ] && case "$1" in OWNER|MEMBER|COLLABORATOR) false ;; *) true ;; esac
+          }
+          gh label create "$LABEL" --repo "$REPO" --color 0E8A16 \
+            --description "Opened by someone outside the maintainers" >/dev/null 2>&1 || true
+          if [ "$EVENT_NAME" = "issues" ]; then
+            if is_community "$ASSOC" "$USER_TYPE"; then
+              gh issue edit "$NUMBER" --repo "$REPO" --add-label "$LABEL"
+              echo "Labeled #$NUMBER"
+            else
+              echo "#$NUMBER is from a maintainer or bot; nothing to do"
+            fi
+          else
+            # Backfill: every open issue (pull requests excluded).
+            gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
+              --jq '.[] | select(.pull_request == null) | "\(.number) \(.author_association) \(.user.type)"' |
+            while read -r n assoc type; do
+              if is_community "$assoc" "$type"; then
+                gh issue edit "$n" --repo "$REPO" --add-label "$LABEL" && echo "Labeled #$n"
+              fi
+            done
+          fi
