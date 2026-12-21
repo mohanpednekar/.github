@@ -28,6 +28,7 @@ permissions: {}
 jobs:
   label:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       issues: write
     steps:
@@ -45,22 +46,29 @@ jobs:
           is_community() { # $1 author_association, $2 user type
             [ "$2" != "Bot" ] && case "$1" in OWNER|MEMBER|COLLABORATOR) false ;; *) true ;; esac
           }
-          gh label create "$LABEL" --repo "$REPO" --color 0E8A16 \
-            --description "Opened by someone outside the maintainers" >/dev/null 2>&1 || true
+          add_label() { # $1 issue number; REST only, so no GraphQL scopes are needed
+            gh api -X POST "repos/$REPO/issues/$1/labels" -f "labels[]=$LABEL" --silent
+          }
+          gh api -X POST "repos/$REPO/labels" -f name="$LABEL" -f color=0E8A16 \
+            -f description="Opened by someone outside the maintainers" --silent >/dev/null 2>&1 || true
           if [ "$EVENT_NAME" = "issues" ]; then
             if is_community "$ASSOC" "$USER_TYPE"; then
-              gh issue edit "$NUMBER" --repo "$REPO" --add-label "$LABEL"
+              add_label "$NUMBER"
               echo "Labeled #$NUMBER"
             else
               echo "#$NUMBER is from a maintainer or bot; nothing to do"
             fi
           else
-            # Backfill: every open issue (pull requests excluded).
+            # Backfill: every open issue (pull requests excluded). A failed edit fails the run at the end.
+            failed=0
             gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
               --jq '.[] | select(.pull_request == null) | "\(.number) \(.author_association) \(.user.type)"' |
-            while read -r n assoc type; do
-              if is_community "$assoc" "$type"; then
-                gh issue edit "$n" --repo "$REPO" --add-label "$LABEL" && echo "Labeled #$n"
-              fi
-            done
+            {
+              while read -r n assoc type; do
+                if is_community "$assoc" "$type"; then
+                  if add_label "$n"; then echo "Labeled #$n"; else echo "::error::Could not label #$n"; failed=1; fi
+                fi
+              done
+              exit "$failed"
+            }
           fi
