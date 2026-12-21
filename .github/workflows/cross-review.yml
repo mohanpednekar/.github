@@ -25,11 +25,12 @@
 # broken build or tests). Style and nits are reported but never fail it.
 #
 # The caller must use `pull_request_target`, so the gate itself always comes from the base branch and a
-# PR can't edit the workflow that reviews it. The PR's code is only read, never run, and the reviewers
-# get a read-only token. A PR that changes workflows can still add its own workflow that posts a fake
-# status, so the comment says to check those by hand.
+# PR can't edit the workflow that reviews it. The PR's code is only read, never run: its agent config
+# (hooks, settings, plugins) is removed before a reviewer starts, and the reviewers get a read-only token.
+# A PR that changes workflows can still add its own workflow that posts a fake status, so the comment
+# says to check those by hand.
 #
-# Secrets (repo or org Actions secrets; the caller passes them with `secrets: inherit`):
+# Secrets (repo or org Actions secrets; pass only these three, not `secrets: inherit`):
 #   - Claude: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY
 #   - Codex:  OPENAI_API_KEY
 # A missing key fails the status with a message naming it.
@@ -48,7 +49,10 @@
 #   jobs:
 #     cross-review:
 #       uses: mohanpednekar/.github/.github/workflows/cross-review.yml@main
-#       secrets: inherit
+#       secrets:
+#         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+#         ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+#         OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 #
 # The status to require in a ruleset is then `cross-review`.
 name: cross-review
@@ -213,11 +217,14 @@ jobs:
           git diff HEAD^1 HEAD > .cross-review/diff.patch
           gh api "repos/$REPO/pulls/$PR" --jq '"Title: \(.title)\n\n\(.body // "(no description)")"' > .cross-review/pr.md
 
-          # Agent instructions come from the base branch, not from the PR being reviewed.
-          for p in AGENTS.md .codex; do
+          # Agent instructions come from the base branch, not from the PR being reviewed. Agent config
+          # (settings, hooks, plugins, MCP servers) is removed outright: a SessionStart hook would run
+          # the PR's own scripts in a job that holds the reviewers' keys.
+          for p in AGENTS.md CLAUDE.md .codex; do
             rm -rf "$p"
             if git cat-file -e "HEAD^1:$p" 2>/dev/null; then git checkout -q HEAD^1 -- "$p"; fi
           done
+          rm -rf .claude .mcp.json
 
           earlier=""
           if [ "$MODE" = normal ]; then
@@ -277,6 +284,7 @@ jobs:
           # Pushes from apps (an agent's own bot account) still get reviewed. Only same-repo PRs reach
           # this step, so whoever pushed already has write access.
           allowed_bots: "*"
+          settings: '{"disableAllHooks": true}'
           prompt: Read .cross-review/instructions.md and follow it exactly.
           claude_args: |
             --max-turns ${{ needs.plan.outputs.mode == 'adversarial' && '120' || '60' }}
