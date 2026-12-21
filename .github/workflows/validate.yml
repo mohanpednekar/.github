@@ -30,7 +30,7 @@ jobs:
         # This repo holds only what applies to every repo. A rule for one repo belongs in that repo.
         run: |
           set -euo pipefail
-          if grep -rniE '\b(tens|logiverse|puzzle ?universe)\b' --include='*.md' --include='*.json' --include='*.sh' plugins .claude-plugin pull_request_template.md; then
+          if grep -rniE '\b(tens|logiverse|puzzle ?universe)\b' --include='*.md' --include='*.json' --include='*.sh' --include='*.yml' plugins .claude-plugin ISSUE_TEMPLATE pull_request_template.md CONTRIBUTING.md CODE_OF_CONDUCT.md SECURITY.md SUPPORT.md; then
             echo "::error::Repo-specific content found above. Move it to that repo's own CLAUDE.md."
             exit 1
           fi

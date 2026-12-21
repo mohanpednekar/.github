@@ -9,11 +9,14 @@ commands and overrides in its own files; where the two differ, the repo wins.
 | Path | What it does | How a repo gets it |
 | --- | --- | --- |
 | `plugins/basics/` | Claude Code plugin: baseline working rules (loaded at every session start), a generic `code-reviewer` agent and an `optimize-ai-files` skill | Opt in once, see below |
-| `pull_request_template.md` | Default PR template | Automatic for any repo without its own template (GitHub's `.github` repo convention) |
+| `pull_request_template.md`, `ISSUE_TEMPLATE/` | Default PR template and issue forms (bug report, feature request) | Automatic for any public repo of mine without its own |
+| `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `SUPPORT.md`, `FUNDING.yml` | Default community health files | Automatic for any public repo of mine without its own |
 | `.github/workflows/` | CI for this repo; reusable workflows go here too | `uses: mohanpednekar/.github/.github/workflows/<name>.yml@main` |
 
-Other files GitHub reads from a `.github` repo (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`,
-`ISSUE_TEMPLATE/`) can be added at the root and apply the same way.
+The defaults follow GitHub's [default community health files](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file)
+convention: GitHub uses a file from here only when a repo has no file of that kind of its own (in its
+root, `docs/` or `.github/`). A repo's own `ISSUE_TEMPLATE/` folder replaces this whole folder. `LICENSE`
+is never inherited, so each repo keeps its own.
 
 ## Use the Claude plugin in a repo
 
