@@ -1,0 +1,44 @@
+# Shared release notes config, loaded by the release-drafter reusable workflow. It keeps one draft
+# release up to date from the titles and labels of merged pull requests; nothing is published.
+# A repo can extend it from its own .github/release-drafter.yml with:
+#   _extends: mohanpednekar/.github:release-drafter.yml
+name-template: 'Next release'
+tag-template: 'v$RESOLVED_VERSION'
+categories:
+  - type: pre-exclude
+    when:
+      label: skip-changelog
+  - title: 'New'
+    semver-increment: minor
+    exclusive: true
+    when:
+      - conventional:
+          type: feat
+      - labels: [feature, enhancement]
+  - title: 'Fixes'
+    exclusive: true
+    when:
+      - conventional:
+          type: fix
+      - labels: [bug, fix]
+  - title: 'Dependencies'
+    collapse-after: 0
+    exclusive: true
+    when:
+      label: dependencies
+  - title: 'Maintenance'
+    collapse-after: 5
+    exclusive: true
+    when:
+      - conventional:
+          types: [chore, ci, docs, refactor, test, build]
+      - labels: [chore, ci, documentation, refactor]
+  - type: version-resolver
+    semver-increment: major
+    when:
+      label: major
+change-template: '- $CHANGE_TITLE ($CHANGE_REFERENCE)'
+change-title-escapes: '\<*_&'
+no-changes-template: '- No changes yet'
+template: |
+  $CHANGES

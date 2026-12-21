@@ -1,0 +1,41 @@
+# Reusable: keeps one draft GitHub release up to date with the pull requests merged since the last
+# published release, grouped by their titles and labels (shared config: .github/release-drafter.yml
+# in this repo). It only drafts; publishing stays a human step.
+#
+# Call it from a repo with:
+#
+#   name: Release notes
+#   on:
+#     push:
+#       branches: [main]
+#   permissions:
+#     contents: read
+#   jobs:
+#     draft:
+#       uses: mohanpednekar/.github/.github/workflows/release-drafter.yml@main
+#       permissions:
+#         contents: write
+#         pull-requests: read
+name: release-drafter
+
+on:
+  workflow_call:
+    inputs:
+      config-name:
+        description: Release Drafter config target; defaults to the shared one in this repo
+        type: string
+        default: mohanpednekar/.github:release-drafter.yml
+
+permissions: {}
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: release-drafter/release-drafter@v8
+        with:
+          config-name: ${{ inputs.config-name }}
