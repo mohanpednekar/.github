@@ -1,0 +1,36 @@
+name: validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: JSON manifests parse
+        run: |
+          set -euo pipefail
+          for f in .claude-plugin/marketplace.json plugins/*/.claude-plugin/plugin.json plugins/*/hooks/hooks.json; do
+            jq empty "$f" && echo "ok $f"
+          done
+      - name: Hook scripts are executable and pass shellcheck
+        run: |
+          set -euo pipefail
+          for f in plugins/*/hooks/*.sh; do
+            test -x "$f" || { echo "::error file=$f::not executable"; exit 1; }
+            shellcheck "$f"
+          done
+      - name: Nothing repo-specific
+        # This repo holds only what applies to every repo. A rule for one repo belongs in that repo.
+        run: |
+          set -euo pipefail
+          if grep -rniE '\b(tens|logiverse|puzzle ?universe)\b' --include='*.md' --include='*.json' --include='*.sh' plugins .claude-plugin pull_request_template.md; then
+            echo "::error::Repo-specific content found above. Move it to that repo's own CLAUDE.md."
+            exit 1
+          fi

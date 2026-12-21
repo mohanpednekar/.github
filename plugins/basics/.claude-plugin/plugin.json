@@ -1,0 +1,8 @@
+{
+  "name": "basics",
+  "version": "1.0.0",
+  "description": "Baseline working rules for every repo (loaded at session start), a generic adversarial code reviewer and an AI-instruction-file trimming skill. Repo-specific rules stay in each repo's own CLAUDE.md.",
+  "author": { "name": "Mohan Pednekar" },
+  "homepage": "https://github.com/mohanpednekar/.github",
+  "repository": "https://github.com/mohanpednekar/.github"
+}

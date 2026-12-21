@@ -1,0 +1,14 @@
+{
+  "name": "mohan-basics",
+  "owner": { "name": "Mohan Pednekar" },
+  "metadata": {
+    "description": "Shared Claude Code basics for every repo Mohan works on. Generic only: no repo-specific rules."
+  },
+  "plugins": [
+    {
+      "name": "basics",
+      "source": "./plugins/basics",
+      "description": "Baseline working rules, a generic adversarial code reviewer and an AI-instruction-file trimming skill."
+    }
+  ]
+}

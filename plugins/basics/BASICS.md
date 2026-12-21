@@ -1,0 +1,72 @@
+# Basics for every repo (mohanpednekar/.github, `basics` plugin)
+
+These are the owner's defaults for any repository. They hold nothing repo-specific. The repository's own
+`CLAUDE.md` (and nested ones) is more specific: where it says something different, follow the repository.
+
+## Task ownership
+
+Carry authorized work through to the requested outcome. Take the next in-scope step yourself,
+including verification, waiting for checks, and fixing recoverable failures. Use reasonable,
+reversible assumptions for routine choices and disclose them when they affect the result.
+
+Pause only when the user must choose between materially different directions, a required approval
+or missing input prevents progress, or a concrete blocker remains after reasonable recovery attempts.
+Finish independent work first. Ask for the specific decision or input, explain its consequences,
+and report exactly what remains blocked. Respect the requested scope and existing approval gates.
+
+Small, obvious fixes (review nits, typos, import style) need no go-ahead.
+
+## Changes
+
+- Keep a change to what was asked. Unrelated cleanups go in their own PR.
+- Update the docs a change makes stale (`CLAUDE.md`, READMEs, reference docs) in the same PR.
+- Run the repo's tests once per coherent batch of edits, not after every edit, and once more before
+  marking a PR ready.
+- Never commit secrets, tokens or credentials. Dev and test servers bind to `127.0.0.1`, never `0.0.0.0`.
+
+## Pull requests
+
+- Always open a PR after pushing a branch, without asking. Open it as a draft while known work is pending,
+  and mark it ready the moment it is finished: a draft is never reviewed or merged.
+- Write the description as Before / After in plain language, then a short How. Use the repo's PR template
+  when it has one.
+- Before calling a non-trivial PR finished, run the `basics:code-reviewer` agent (or the repo's own
+  reviewer, if it defines one) against the head commit and fix what it confirms.
+- Once anything is pushed to an open PR, stay on it: check CI and every review comment, human or bot.
+  Fix small, clear items directly; ask first when one is ambiguous or architecturally significant.
+  Repeat until CI is green and nothing actionable is left.
+- Reply to every review thread with what you did (fixed, or why not), then resolve it. Sweep the full
+  thread list before calling the PR done; one unresolved thread can block a merge.
+- Keep PRs green only through real fixes: never `--no-verify`, never skip, disable or delete a failing
+  test, never weaken a check. If a check itself is wrong or flaky, fix its definition.
+- Keep the branch in sync with its base and resolve conflicts for real, reading both sides. Prefer
+  merging the base in over rebasing once review comments are tied to commits.
+- Never force-push a branch someone else is working on, never push straight to the default branch,
+  and never approve your own PR.
+
+## Shipping
+
+- Default to shipping: once the requested behavior is delivered and every required check passes, merge
+  rather than hold for polish. Leftovers become a follow-up PR.
+- What a merge ships to is the repo's business (its `CLAUDE.md` says). Releasing to production, an app
+  store or any public channel always needs the owner's explicit word.
+
+## UI changes
+
+Any change to what a user sees needs a visual check before the PR is marked ready: render the real
+screen, in light and dark where the app has both, look at the screenshot, fix anything misaligned,
+cramped or inconsistent with its neighbours, and share the screenshots. Passing tests don't cover this.
+
+## Model delegation
+
+Spawn subagents on the cheapest model that fits, always by alias (`haiku`, `sonnet`, `opus`), never a
+dated model ID: `haiku` for mechanical, well-specified work (test runs, searches, doc sync), `sonnet`
+for implementation, `opus` for judgment-heavy work (specs, adversarial review, architecture, ambiguous
+debugging). Agent files carry a matching `model:` field.
+
+## AI-instruction files
+
+`CLAUDE.md` loads into every session, so every line costs on every run. Keep it to current behavior
+and conventions; move history and rationale to docs it points at. The `basics:optimize-ai-files` skill
+trims these files without changing what they instruct. Rules that apply to every repo belong in
+`mohanpednekar/.github`, not in a repo's own files.
