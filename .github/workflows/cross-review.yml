@@ -26,7 +26,8 @@
 #
 # The caller must use `pull_request_target`, so the gate itself always comes from the base branch and a
 # PR can't edit the workflow that reviews it. The PR's code is only read, never run: its agent config
-# (hooks, settings, plugins) is removed before a reviewer starts, and the reviewers get a read-only token.
+# (hooks, settings, plugins) is removed and every CLAUDE.md/AGENTS.md (and .local/.override variant)
+# comes from the base branch before a reviewer starts, and the reviewers get a read-only token.
 # A PR that changes workflows can still add its own workflow that posts a fake status, so the comment
 # says to check those by hand.
 #
@@ -220,10 +221,15 @@ jobs:
           # Agent instructions come from the base branch, not from the PR being reviewed. Agent config
           # (settings, hooks, plugins, MCP servers) is removed outright: a SessionStart hook would run
           # the PR's own scripts in a job that holds the reviewers' keys.
-          for p in AGENTS.md CLAUDE.md .codex; do
-            rm -rf "$p"
-            if git cat-file -e "HEAD^1:$p" 2>/dev/null; then git checkout -q HEAD^1 -- "$p"; fi
-          done
+          # Nested CLAUDE.md/AGENTS.md files count too, since agents load them as they read a folder.
+          # NUL-separated so paths with any characters match; CLAUDE.local.md and AGENTS.override.md too.
+          pat='(^|/)(CLAUDE|AGENTS)(\.local|\.override)?\.md$'
+          git ls-tree -r -z --name-only HEAD | { grep -zE "$pat" || true; } \
+            | while IFS= read -r -d '' f; do rm -f -- "$f"; done
+          git ls-tree -r -z --name-only HEAD^1 | { grep -zE "$pat" || true; } \
+            | while IFS= read -r -d '' f; do git --literal-pathspecs checkout -q HEAD^1 -- "$f"; done
+          rm -rf .codex
+          if git cat-file -e "HEAD^1:.codex" 2>/dev/null; then git checkout -q HEAD^1 -- .codex; fi
           rm -rf .claude .mcp.json
 
           earlier=""
