@@ -1,11 +1,11 @@
 # Reusable: merges pull requests opened by the listed authors once the repo's CI has passed on their
 # latest commit, using GitHub auto-merge so the repo's own branch rules (reviews, resolved threads,
-# code scanning) still have the last word. Never for drafts, forks, outside contributors, or a PR
-# carrying the hold label.
+# code scanning) still have the last word. Never for drafts, forks, outside contributors, a PR
+# carrying a hold label, or one whose branch or changed files match the caller's exclusions.
 #
 # On every call it looks at the PR as it is now: if it's eligible and every named CI workflow has
 # succeeded on its head commit, auto-merge is turned on; otherwise it's turned off. So a new push
-# turns it off until CI passes again, and adding the hold label turns it off.
+# turns it off until CI passes again, and adding a hold label turns it off.
 #
 # Needs the repo setting "Allow auto-merge" and a token secret. Merges made with the default
 # GITHUB_TOKEN don't start other workflows, so a push-to-main pipeline would never run; pass a
@@ -49,9 +49,19 @@ on:
         type: string
         default: squash
       hold-label:
-        description: A PR with this label never gets auto-merge
+        description: Comma-separated labels; a PR with any of them never gets auto-merge
         type: string
         default: hold
+      exclude-branches:
+        description: Comma-separated head-branch patterns (shell globs) that never get auto-merge
+        type: string
+        default: ''
+      exclude-paths:
+        description: >-
+          Comma-separated file patterns (shell globs, where * also matches /); a PR changing any
+          matching file never gets auto-merge, for example .github/workflows/*
+        type: string
+        default: ''
     secrets:
       AUTO_MERGE_TOKEN:
         required: false
@@ -81,6 +91,8 @@ jobs:
           AUTHORS: ${{ inputs.authors }}
           METHOD: ${{ inputs.merge-method }}
           HOLD: ${{ inputs.hold-label }}
+          EXCLUDE_BRANCHES: ${{ inputs.exclude-branches }}
+          EXCLUDE_PATHS: ${{ inputs.exclude-paths }}
         run: |
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
@@ -101,6 +113,20 @@ jobs:
 
           allowed=",${AUTHORS:-$OWNER},"
           allowed="${allowed// /}"
+          # Split on commas and trim each item; spaces inside an item (a label like "do not merge") stay.
+          split_list() { # $1 list, $2 name of the array to fill
+            local -n out="$2"; local item
+            out=()
+            IFS=',' read -r -a items <<<"$1"
+            for item in "${items[@]}"; do
+              item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+              [ -n "$item" ] && out+=("$item")
+            done
+            return 0
+          }
+          split_list "$HOLD" holds
+          split_list "$EXCLUDE_BRANCHES" branch_globs
+          split_list "$EXCLUDE_PATHS" path_globs
 
           for n in $numbers; do
             pr="$(gh api "repos/$REPO/pulls/$n")"
@@ -110,14 +136,45 @@ jobs:
             head_repo="$(jq -r '.head.repo.full_name // ""' <<<"$pr")"
             sha="$(jq -r .head.sha <<<"$pr")"
             armed="$(jq -r '.auto_merge != null' <<<"$pr")"
-            held="$(jq -r --arg l "$HOLD" '[.labels[].name] | index($l) != null' <<<"$pr")"
+            branch="$(jq -r .head.ref <<<"$pr")"
+            changed="$(jq -r .changed_files <<<"$pr")"
+            labels="$(jq -r '.labels[].name' <<<"$pr")"
 
             reason=""
             if [ "$state" != open ]; then echo "#$n is $state."; continue; fi
             case "$allowed" in *",$author,"*) ;; *) reason="it's by $author, who isn't on the list" ;; esac
             [ -z "$reason" ] && [ "$head_repo" != "$REPO" ] && reason="it comes from a fork"
             [ -z "$reason" ] && [ "$draft" = true ] && reason="it's a draft"
-            [ -z "$reason" ] && [ -n "$HOLD" ] && [ "$held" = true ] && reason="it has the $HOLD label"
+            if [ -z "$reason" ]; then
+              for l in "${holds[@]}"; do
+                grep -qxF -- "$l" <<<"$labels" && { reason="it has the $l label"; break; }
+              done
+            fi
+            if [ -z "$reason" ]; then
+              for g in "${branch_globs[@]}"; do
+                # shellcheck disable=SC2053 # $g is a glob on purpose
+                [[ "$branch" == $g ]] && { reason="its branch matches $g"; break; }
+              done
+            fi
+            if [ -z "$reason" ] && [ "${#path_globs[@]}" -gt 0 ]; then
+              # One line per changed file: its path, and its old path when it was renamed.
+              files="$(gh api --paginate "repos/$REPO/pulls/$n/files?per_page=100" \
+                --jq '.[] | [.filename, (.previous_filename // "")] | @tsv')"
+              listed="$(grep -c . <<<"$files" || true)"
+              if [ "$listed" -lt "$changed" ]; then
+                # GitHub lists at most 3,000 files; an excluded one could be among the rest.
+                reason="GitHub listed only $listed of its $changed changed files"
+              fi
+              [ -z "$reason" ] && while IFS=$'\t' read -r f old; do
+                for path in "$f" "$old"; do
+                  [ -z "$path" ] && continue
+                  for g in "${path_globs[@]}"; do
+                    # shellcheck disable=SC2053 # $g is a glob on purpose
+                    [[ "$path" == $g ]] && { reason="it changes $path"; break 3; }
+                  done
+                done
+              done <<<"$files"
+            fi
 
             if [ -z "$reason" ]; then
               if ! runs="$(gh api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100")"; then
