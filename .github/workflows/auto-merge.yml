@@ -113,9 +113,20 @@ jobs:
 
           allowed=",${AUTHORS:-$OWNER},"
           allowed="${allowed// /}"
-          IFS=',' read -r -a holds <<<"${HOLD// /}"
-          IFS=',' read -r -a branch_globs <<<"${EXCLUDE_BRANCHES// /}"
-          IFS=',' read -r -a path_globs <<<"${EXCLUDE_PATHS// /}"
+          # Split on commas and trim each item; spaces inside an item (a label like "do not merge") stay.
+          split_list() { # $1 list, $2 name of the array to fill
+            local -n out="$2"; local item
+            out=()
+            IFS=',' read -r -a items <<<"$1"
+            for item in "${items[@]}"; do
+              item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+              [ -n "$item" ] && out+=("$item")
+            done
+            return 0
+          }
+          split_list "$HOLD" holds
+          split_list "$EXCLUDE_BRANCHES" branch_globs
+          split_list "$EXCLUDE_PATHS" path_globs
 
           for n in $numbers; do
             pr="$(gh api "repos/$REPO/pulls/$n")"
@@ -126,6 +137,7 @@ jobs:
             sha="$(jq -r .head.sha <<<"$pr")"
             armed="$(jq -r '.auto_merge != null' <<<"$pr")"
             branch="$(jq -r .head.ref <<<"$pr")"
+            changed="$(jq -r .changed_files <<<"$pr")"
             labels="$(jq -r '.labels[].name' <<<"$pr")"
 
             reason=""
@@ -135,21 +147,26 @@ jobs:
             [ -z "$reason" ] && [ "$draft" = true ] && reason="it's a draft"
             if [ -z "$reason" ]; then
               for l in "${holds[@]}"; do
-                [ -n "$l" ] && grep -qxF -- "$l" <<<"$labels" && { reason="it has the $l label"; break; }
+                grep -qxF -- "$l" <<<"$labels" && { reason="it has the $l label"; break; }
               done
             fi
             if [ -z "$reason" ]; then
               for g in "${branch_globs[@]}"; do
                 # shellcheck disable=SC2053 # $g is a glob on purpose
-                [ -n "$g" ] && [[ "$branch" == $g ]] && { reason="its branch matches $g"; break; }
+                [[ "$branch" == $g ]] && { reason="its branch matches $g"; break; }
               done
             fi
             if [ -z "$reason" ] && [ "${#path_globs[@]}" -gt 0 ]; then
               files="$(gh api --paginate "repos/$REPO/pulls/$n/files?per_page=100" --jq '.[].filename')"
-              while IFS= read -r f; do
+              listed="$(grep -c . <<<"$files" || true)"
+              if [ "$listed" -lt "$changed" ]; then
+                # GitHub lists at most 3,000 files; an excluded one could be among the rest.
+                reason="GitHub listed only $listed of its $changed changed files"
+              fi
+              [ -z "$reason" ] && while IFS= read -r f; do
                 for g in "${path_globs[@]}"; do
                   # shellcheck disable=SC2053 # $g is a glob on purpose
-                  [ -n "$g" ] && [ -n "$f" ] && [[ "$f" == $g ]] && { reason="it changes $f"; break 2; }
+                  [ -n "$f" ] && [[ "$f" == $g ]] && { reason="it changes $f"; break 2; }
                 done
               done <<<"$files"
             fi
