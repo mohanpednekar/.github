@@ -1,8 +1,10 @@
 name: Wait for workflows
 description: >-
-  Waits until the named workflows have finished on one commit and fails unless every one passed. Put it
-  right before a step that publishes a build, so the build can be made while the slower post-merge checks
-  run, and is only published once they pass. The job needs `actions: read`.
+  Waits until the named workflows have passed for one commit and fails otherwise. Put it right before a
+  step that publishes a build, so the build can be made while the slower post-merge checks run, and is
+  only published once they pass. A workflow that didn't run on the commit (path filter) counts by its
+  newest earlier run on the branch. Ends early with output result=superseded when the branch moves on;
+  skip publishing then. The job needs `actions: read`.
 inputs:
   workflows:
     description: Workflow names (or file names such as ci.yml) to wait for, one per line or comma-separated
@@ -10,32 +12,37 @@ inputs:
   sha:
     description: Commit whose runs count
     required: true
+  branch:
+    description: Branch that ships
+    default: main
   event:
     description: Event of the runs that count
     default: push
   timeout-minutes:
     description: Give up (and fail) after this many minutes
     default: '60'
-  missing-grace-minutes:
-    description: A workflow with no run on the commit after this many minutes didn't trigger (for example a path filter) and doesn't block
-    default: '5'
   failure-grace-minutes:
     description: Minutes a failed run may still be re-run (for example by a runner-retry workflow) before it counts as failed
     default: '0'
+outputs:
+  result:
+    description: pass, or superseded when the branch moved past the commit (don't publish then)
+    value: ${{ steps.wait.outputs.result }}
 runs:
   using: composite
   steps:
     - uses: actions/setup-node@v7
       with:
         node-version: 24
-    - shell: bash
+    - id: wait
+      shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         WORKFLOWS: ${{ inputs.workflows }}
         SHA: ${{ inputs.sha }}
         EVENT: ${{ inputs.event }}
         TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
-        MISSING_GRACE_MINUTES: ${{ inputs.missing-grace-minutes }}
+        BRANCH: ${{ inputs.branch }}
         FAILURE_GRACE_MINUTES: ${{ inputs.failure-grace-minutes }}
         SCRIPT: ${{ github.action_path }}/wait.mjs
-      run: node "$SCRIPT"
+      run: node --input-type=module -e "await (await import(process.env.SCRIPT)).cli()"

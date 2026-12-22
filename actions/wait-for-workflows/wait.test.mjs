@@ -1,33 +1,43 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseNames, matches, newestRun, evaluate, main } from './wait.mjs';
+import { parseNames, matches, newest, unknownNames, evaluate, github, main } from './wait.mjs';
 
-const T0 = Date.parse('2026-12-22T00:00:00Z');
+const T0 = Date.parse('2026-12-22T01:00:00Z');
+const SHA = 'a'.repeat(40);
 const run = (name, status, conclusion, extra = {}) => ({
-  name, path: `.github/workflows/${name.toLowerCase().replace(/ /g, '-')}.yml`, status, conclusion,
-  created_at: '2026-12-22T00:00:00Z', updated_at: '2026-12-22T00:00:00Z', html_url: `https://example.test/${name}`, ...extra,
+  id: Math.floor(Math.random() * 1e9), name, path: `.github/workflows/${name.toLowerCase().replace(/ /g, '-')}.yml`,
+  status, conclusion, head_sha: SHA, created_at: '2026-12-22T01:00:00Z', updated_at: '2026-12-22T01:00:00Z',
+  html_url: `https://example.test/${name}`, ...extra,
 });
-const opts = (now) => ({ now, startedAt: T0, missingGraceMs: 5 * 60_000, failureGraceMs: 0 });
+const opts = (now, extra = {}) => ({ now, failureGraceMs: 0, cutoff: T0, ...extra });
 
 test('parseNames splits lines and commas and drops blanks and repeats', () => {
   assert.deepEqual(parseNames('CI\n CodeQL ,\n\nCI'), ['CI', 'CodeQL']);
   assert.deepEqual(parseNames(''), []);
 });
 
-test('matches by workflow name or file name', () => {
+test('matches by name or file name', () => {
   const r = run('Mobile build', 'completed', 'success');
   assert.ok(matches(r, 'Mobile build'));
   assert.ok(matches(r, 'mobile-build.yml'));
   assert.ok(!matches(r, 'mobile'));
 });
 
-test('newestRun prefers the latest run, then the latest attempt', () => {
+test('newest prefers the latest run, then the latest attempt', () => {
   const runs = [
-    run('CI', 'completed', 'failure', { created_at: '2026-12-22T00:00:00Z', run_attempt: 1 }),
-    run('CI', 'completed', 'success', { created_at: '2026-12-22T00:00:00Z', run_attempt: 2 }),
+    run('CI', 'completed', 'failure', { run_attempt: 1 }),
+    run('CI', 'completed', 'success', { run_attempt: 2 }),
     run('CI', 'completed', 'cancelled', { created_at: '2026-12-21T23:00:00Z' }),
   ];
-  assert.equal(newestRun(runs, 'CI').conclusion, 'success');
+  assert.equal(newest(runs).conclusion, 'success');
+});
+
+test('unknownNames rejects typos and disabled workflows', () => {
+  const workflows = [
+    { name: 'CI', path: '.github/workflows/ci.yml', state: 'active' },
+    { name: 'Old', path: '.github/workflows/old.yml', state: 'disabled_manually' },
+  ];
+  assert.deepEqual(unknownNames(workflows, ['CI', 'ci.yml', 'Tests', 'Old']), ['Tests', 'Old']);
 });
 
 test('passes when every workflow passed or was skipped', () => {
@@ -35,38 +45,85 @@ test('passes when every workflow passed or was skipped', () => {
   assert.equal(r.state, 'pass');
 });
 
-test('waits while a run is in progress, fails once one fails', () => {
+test('waits while a run is in progress, fails once one fails or is cancelled', () => {
   assert.equal(evaluate([run('CI', 'in_progress', null)], ['CI'], opts(T0)).state, 'wait');
   assert.equal(evaluate([run('CI', 'completed', 'failure'), run('CodeQL', 'queued', null)], ['CI', 'CodeQL'], opts(T0)).state, 'fail');
   assert.equal(evaluate([run('CI', 'completed', 'cancelled')], ['CI'], opts(T0)).state, 'fail');
 });
 
-test('a workflow with no run waits for the grace period, then stops blocking', () => {
-  assert.equal(evaluate([], ['Mobile build'], opts(T0 + 60_000)).state, 'wait');
-  const later = evaluate([], ['Mobile build'], opts(T0 + 5 * 60_000));
-  assert.equal(later.state, 'pass');
-  assert.match(later.lines[0], /didn't run/);
+test('a workflow skipped on this commit is judged by its newest earlier run on the branch', () => {
+  const prior = (conclusion, status = 'completed', created_at = '2026-12-22T00:30:00Z') =>
+    run('Mobile build', status, conclusion, { head_sha: 'b'.repeat(40), created_at, updated_at: created_at });
+  const later = run('Mobile build', 'completed', 'success', { head_sha: 'c'.repeat(40), created_at: '2026-12-22T01:10:00Z' });
+  const at = (earlier) => evaluate([], ['Mobile build'], opts(T0, { earlier: { 'Mobile build': earlier } }));
+  assert.equal(at([prior('failure')]).state, 'fail');
+  assert.equal(at([prior(null, 'in_progress')]).state, 'wait');
+  assert.equal(at([prior('success')]).state, 'pass');
+  // A run from after this commit doesn't vouch for it.
+  assert.equal(at([prior('failure'), later]).state, 'fail');
+  const never = at([]);
+  assert.equal(never.state, 'pass');
+  assert.match(never.lines[0], /never run/);
 });
 
 test('a failed run inside the failure grace keeps waiting for a re-run', () => {
-  const failed = [run('Mobile build', 'completed', 'failure', { updated_at: '2026-12-22T00:00:00Z' })];
-  const o = { ...opts(T0 + 60_000), failureGraceMs: 10 * 60_000 };
+  const failed = [run('Mobile build', 'completed', 'failure')];
+  const o = opts(T0 + 60_000, { failureGraceMs: 10 * 60_000 });
   assert.equal(evaluate(failed, ['Mobile build'], o).state, 'wait');
   assert.equal(evaluate(failed, ['Mobile build'], { ...o, now: T0 + 11 * 60_000 }).state, 'fail');
 });
 
-test('main polls until done and times out', async () => {
+// A fake GitHub for main(): head, workflows, this commit's runs, and per-workflow branch runs.
+function fakeGitHub({ heads, workflows, commitRuns, branchRuns = {} }) {
+  return async (path) => {
+    if (path.startsWith('/commits/')) return { sha: heads.length > 1 ? heads.shift() : heads[0] };
+    if (path.startsWith('/actions/workflows?')) return { workflows };
+    const id = path.match(/^\/actions\/workflows\/(\d+)\/runs/)?.[1];
+    if (id) return { workflow_runs: branchRuns[id] ?? [] };
+    if (path.startsWith('/actions/runs?')) return { workflow_runs: commitRuns.length > 1 ? commitRuns.shift() : commitRuns[0] };
+    throw new Error(`unexpected ${path}`);
+  };
+}
+const workflows = [{ id: 1, name: 'CI', path: '.github/workflows/ci.yml', state: 'active' }, { id: 2, name: 'Mobile build', path: '.github/workflows/mobile-build.yml', state: 'active' }];
+
+test('main polls until done, ignores its own run and times out', async () => {
   let now = T0;
-  const env = { WORKFLOWS: 'CI', SHA: 'a'.repeat(40), TIMEOUT_MINUTES: '2' };
-  const seq = [[run('CI', 'queued', null)], [run('CI', 'completed', 'success')]];
-  const ok = await main(env, { clock: () => now, sleep: async (ms) => { now += ms; }, getRuns: async () => seq.shift() ?? [], log() {} });
+  const env = { WORKFLOWS: 'CI', SHA, BRANCH: 'main', TIMEOUT_MINUTES: '2', GITHUB_RUN_ID: '42' };
+  const tools = () => ({ clock: () => now, sleep: async (ms) => { now += ms; }, log() {} });
+  const ok = await main(env, { ...tools(), gh: fakeGitHub({ heads: [SHA], workflows, commitRuns: [[run('CI', 'queued', null)], [run('CI', 'completed', 'success'), run('CI', 'in_progress', null, { id: 42, created_at: '2026-12-22T02:00:00Z' })]] }) });
   assert.equal(ok.state, 'pass');
   now = T0;
-  const slow = await main(env, { clock: () => now, sleep: async (ms) => { now += ms; }, getRuns: async () => [run('CI', 'in_progress', null)], log() {} });
+  const slow = await main(env, { ...tools(), gh: fakeGitHub({ heads: [SHA], workflows, commitRuns: [[run('CI', 'in_progress', null)]] }) });
   assert.equal(slow.state, 'timeout');
 });
 
-test('main rejects a missing list or a short SHA', async () => {
-  await assert.rejects(main({ WORKFLOWS: '', SHA: 'a'.repeat(40) }), /No workflows/);
-  await assert.rejects(main({ WORKFLOWS: 'CI', SHA: 'abc' }), /full commit hash/);
+test('main ends early when the branch moves on', async () => {
+  let now = T0;
+  const env = { WORKFLOWS: 'CI', SHA, BRANCH: 'main' };
+  const r = await main(env, { clock: () => now, sleep: async (ms) => { now += ms; }, log() {}, gh: fakeGitHub({ heads: [SHA, 'd'.repeat(40)], workflows, commitRuns: [[run('CI', 'in_progress', null)]] }) });
+  assert.equal(r.state, 'superseded');
+});
+
+test('main uses the earlier branch run for a workflow that skipped this commit', async () => {
+  const env = { WORKFLOWS: 'CI\nMobile build', SHA, BRANCH: 'main' };
+  const branchRuns = { 2: [run('Mobile build', 'completed', 'failure', { head_sha: 'b'.repeat(40), created_at: '2026-12-22T00:30:00Z', updated_at: '2026-12-22T00:40:00Z' })] };
+  const r = await main(env, { clock: () => T0 + 60_000, sleep: async () => {}, log() {}, gh: fakeGitHub({ heads: [SHA], workflows, commitRuns: [[run('CI', 'completed', 'success')]], branchRuns }) });
+  assert.equal(r.state, 'fail');
+});
+
+test('main rejects bad input and unknown workflows', async () => {
+  const gh = fakeGitHub({ heads: [SHA], workflows, commitRuns: [[]] });
+  await assert.rejects(main({ WORKFLOWS: '', SHA, BRANCH: 'main' }, { gh }), /No workflows/);
+  await assert.rejects(main({ WORKFLOWS: 'CI', SHA: 'abc', BRANCH: 'main' }, { gh }), /full commit hash/);
+  await assert.rejects(main({ WORKFLOWS: 'Tests', SHA, BRANCH: 'main' }, { gh }), /No active workflow named "Tests"/);
+});
+
+test('github retries server errors but not client errors', async () => {
+  let calls = 0;
+  const flaky = async () => { calls++; return calls < 3 ? { ok: false, status: 502, text: async () => 'bad gateway' } : { ok: true, json: async () => ({ ok: 1 }) }; };
+  assert.deepEqual(await github({ GITHUB_REPOSITORY: 'o/r' }, { fetchImpl: flaky, sleep: async () => {} })('/x'), { ok: 1 });
+  calls = 0;
+  const denied = async () => { calls++; return { ok: false, status: 403, text: async () => 'no' }; };
+  await assert.rejects(github({ GITHUB_REPOSITORY: 'o/r' }, { fetchImpl: denied, sleep: async () => {} })('/x'), /403/);
+  assert.equal(calls, 1);
 });

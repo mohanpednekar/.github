@@ -9,7 +9,10 @@
 #   commit ships).
 # - wait-for-workflows: the post-merge checks that must pass before the build is published. The archive
 #   runs alongside them; the upload waits for every listed workflow to pass on that commit and is
-#   skipped (the run fails) if one doesn't. Use it with a push trigger, so pull requests only run the
+#   skipped (the run fails) if one doesn't. A listed workflow that didn't run on the commit (path
+#   filter) counts by its newest earlier run on the branch. If the branch moves on during the wait,
+#   the run stops without uploading. After a flaky failure, re-run the failed check, then re-run this
+#   workflow: a green re-run of the check doesn't start an upload by itself. Use it with a push trigger, so pull requests only run the
 #   basic checks and the slow ones (simulator tests, heavy scans) run once, after merge.
 # - schedule: add the newest valid build in dev-group to nightly-group. No rebuild.
 # Automatic runs are skipped (not failed) until the secrets exist.
@@ -113,7 +116,7 @@ on:
         type: string
         default: ''
       checks-timeout-minutes:
-        description: Minutes to wait for wait-for-workflows before giving up without uploading
+        description: Minutes to wait for wait-for-workflows before giving up without uploading (keep it under about 90; the upload job stops at 120)
         type: number
         default: 50
     secrets:
@@ -286,11 +289,13 @@ jobs:
 
       # The archive above ran alongside the post-merge checks; nothing is published until they pass.
       - name: Wait for post-merge checks
+        id: checks
         if: inputs.wait-for-workflows != ''
         uses: mohanpednekar/.github/actions/wait-for-workflows@main
         with:
           workflows: ${{ inputs.wait-for-workflows }}
           sha: ${{ needs.plan.outputs.sha }}
+          branch: ${{ inputs.branch }}
           timeout-minutes: ${{ inputs.checks-timeout-minutes }}
 
       - name: Still the newest commit?
@@ -301,9 +306,15 @@ jobs:
           BRANCH: ${{ inputs.branch }}
           SHA: ${{ needs.plan.outputs.sha }}
           WAITED: ${{ inputs.wait-for-workflows != '' }}
+          CHECKS: ${{ steps.checks.outputs.result }}
         run: |
           set -euo pipefail
-          # Only a run that waited can have been overtaken; a manual upload always ships what was asked.
+          # The checks stop waiting once the branch moves on; then that commit's run ships instead.
+          if [ "$CHECKS" = superseded ]; then
+            echo "ship=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only a run that waited can have been overtaken; a manual upload ships what was asked.
           if [ "$WAITED" = true ] && [ "$EVENT" != workflow_dispatch ]; then
             head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)"
             if [ "$head" != "$SHA" ]; then
