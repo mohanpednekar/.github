@@ -56,6 +56,11 @@ Small, obvious fixes (review nits, typos, import style) need no go-ahead.
   a follow-up PR.
 - What a merge ships to is the repo's business (its `CLAUDE.md` says). Releasing to production, an app
   store or any public channel always needs the owner's explicit word.
+- Pull requests run only the basic checks: lint, type checks, unit tests and the review checks. Slow
+  checks (simulator or UI tests, full native builds, heavy scans) run after merge, alongside the build,
+  and must pass before the build is published: put `actions/wait-for-workflows` (this repo) right before
+  the publishing step, or pass `wait-for-workflows` to the shared TestFlight workflow. Don't move a slow
+  check back onto pull requests to make it block a merge; make it block the publish instead.
 
 ## UI changes
 

@@ -3,9 +3,17 @@
 # App Store or adds external testers; production releases stay a manual human decision.
 #
 # What it does depends on the event that started the caller:
-# - workflow_run (a green CI run on a push to the branch) or workflow_dispatch: archive that exact
-#   commit, upload it (internal testing only unless internal-only is false), wait for Apple to process
-#   it and add it to dev-group. Skipped when the branch has moved on (only the newest commit ships).
+# - push to the branch, workflow_run (a green CI run on a push to the branch) or workflow_dispatch:
+#   archive that exact commit, upload it (internal testing only unless internal-only is false), wait for
+#   Apple to process it and add it to dev-group. Skipped when the branch has moved on (only the newest
+#   commit ships).
+# - wait-for-workflows: the post-merge checks that must pass before the build is published. The archive
+#   runs alongside them; the upload waits for every listed workflow to pass on that commit and is
+#   skipped (the run fails) if one doesn't. A listed workflow that didn't run on the commit (path
+#   filter) counts by its newest earlier run on the branch. If the branch moves on during the wait,
+#   the run stops without uploading. After a flaky failure, re-run the failed check, then re-run this
+#   workflow: a green re-run of the check doesn't start an upload by itself. Use it with a push trigger, so pull requests only run the
+#   basic checks and the slow ones (simulator tests, heavy scans) run once, after merge.
 # - schedule: add the newest valid build in dev-group to nightly-group. No rebuild.
 # Automatic runs are skipped (not failed) until the secrets exist.
 #
@@ -16,14 +24,13 @@
 #     workflow_dispatch:
 #       inputs:
 #         internal_only: { type: boolean, default: true }
-#     workflow_run:
-#       workflows: [CI]
+#     push:
 #       branches: [main]
-#       types: [completed]
 #     schedule:
 #       - cron: '7 0 * * *'
 #   permissions:
 #     contents: read
+#     actions: read   # wait-for-workflows reads the commit's workflow runs
 #   jobs:
 #     testflight:
 #       uses: mohanpednekar/.github/.github/workflows/ios-testflight.yml@main
@@ -35,6 +42,9 @@
 #         dev-group: App Dev
 #         nightly-group: App Nightly
 #         internal-only: ${{ github.event_name != 'workflow_dispatch' || inputs.internal_only }}
+#         wait-for-workflows: |
+#           CI
+#           CodeQL
 #       secrets: inherit   # ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID
 name: ios-testflight
 
@@ -101,6 +111,14 @@ on:
         description: Minutes for Apple to process the build and the dev group to list it
         type: number
         default: 55
+      wait-for-workflows:
+        description: Workflows (names or file names, one per line) that must pass on the commit before it is uploaded; empty uploads straight after the archive
+        type: string
+        default: ''
+      checks-timeout-minutes:
+        description: Minutes to wait for wait-for-workflows before giving up without uploading (keep it under about 90; the upload job stops at 120)
+        type: number
+        default: 50
     secrets:
       ASC_KEY_ID:
         required: false
@@ -117,6 +135,7 @@ jobs:
   plan:
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == format('refs/heads/{0}', inputs.branch)) ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == inputs.branch &&
       github.event.workflow_run.head_repository.full_name == github.repository)
@@ -156,7 +175,7 @@ jobs:
           fi
           head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)"
           if [ "$RUN_SHA" != "$head" ]; then
-            echo "::notice::$BRANCH has moved on to $head; the newer commit's CI run will ship it."
+            echo "::notice::$BRANCH has moved on to $head; the newer commit's run will ship it."
             echo "upload=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -173,15 +192,20 @@ jobs:
     needs: plan
     if: needs.plan.outputs.upload == 'true'
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 60
+    # Archive, up to checks-timeout-minutes for the post-merge checks, then export and upload.
+    timeout-minutes: 120
     permissions:
       contents: read
+      # wait-for-workflows. Callers must grant it too (a called workflow can't raise permissions),
+      # even without the gate: a caller that grants only contents: read fails at startup.
+      actions: read
     # One upload at a time per repo; a newer pending upload replaces an older pending one.
     concurrency:
       group: ios-testflight-upload-${{ github.repository }}
       cancel-in-progress: false
     outputs:
       build: ${{ steps.number.outputs.build }}
+      uploaded: ${{ steps.newest.outputs.ship }}
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -265,7 +289,47 @@ jobs:
           codesign --verify --strict "$watch_app"
           echo "Verified embedded Apple Watch app before distribution export." >> "$GITHUB_STEP_SUMMARY"
 
+      # The archive above ran alongside the post-merge checks; nothing is published until they pass.
+      - name: Wait for post-merge checks
+        id: checks
+        if: inputs.wait-for-workflows != ''
+        uses: mohanpednekar/.github/actions/wait-for-workflows@main
+        with:
+          workflows: ${{ inputs.wait-for-workflows }}
+          sha: ${{ needs.plan.outputs.sha }}
+          branch: ${{ inputs.branch }}
+          timeout-minutes: ${{ inputs.checks-timeout-minutes }}
+          on-superseded: skip
+
+      - name: Still the newest commit?
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ inputs.branch }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          WAITED: ${{ inputs.wait-for-workflows != '' }}
+          CHECKS: ${{ steps.checks.outputs.result }}
+        run: |
+          set -euo pipefail
+          # The checks stop waiting once the branch moves on; then that commit's run ships instead.
+          if [ "$CHECKS" = superseded ]; then
+            echo "ship=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Without a wait nothing can have overtaken the run; a manual run that didn't wait ships what was asked.
+          if [ "$WAITED" = true ] && [ "$EVENT" != workflow_dispatch ]; then
+            head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)"
+            if [ "$head" != "$SHA" ]; then
+              echo "::notice::$BRANCH moved on to $head while the checks ran; that commit's run will ship it."
+              echo "ship=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "ship=true" >> "$GITHUB_OUTPUT"
+
       - name: Export and upload to App Store Connect
+        if: steps.newest.outputs.ship == 'true'
         env:
           BUILD_NUMBER: ${{ steps.number.outputs.build }}
           VERSION: ${{ needs.plan.outputs.version }}
@@ -304,7 +368,7 @@ jobs:
 
   distribute:
     needs: [plan, upload]
-    if: needs.upload.result == 'success'
+    if: needs.upload.result == 'success' && needs.upload.outputs.uploaded == 'true'
     runs-on: ubuntu-latest
     # The action gives up at wait-minutes; this is only a backstop.
     timeout-minutes: 120
