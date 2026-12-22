@@ -13,7 +13,7 @@
 // from before this commit: that run covers this commit's code, so it has to have passed too. A listed
 // name that matches no active workflow fails the gate, so a typo or a rename can't publish unchecked.
 // When BRANCH moves past the commit, the wait ends early with result=superseded: the newer commit's
-// run ships instead.
+// run ships instead. That fails the step unless ON_SUPERSEDED=skip, for callers that read `result`.
 import { appendFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -24,9 +24,15 @@ export function parseNames(text) {
   return [...new Set(String(text ?? '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean))];
 }
 
-// A run or workflow belongs to `name` when its name matches, or its file name does (ci.yml).
+// A workflow belongs to `name` when its name matches, or its file name does (ci.yml).
 export function matches(item, name) {
   return item.name === name || (item.path ?? '').split('/').pop() === name;
+}
+
+// A run belongs to `name` through its workflow (so a custom run-name still matches).
+export function runOf(run, name, workflows) {
+  const workflow = workflows?.find((w) => w.state === 'active' && matches(w, name));
+  return workflow && run.workflow_id !== undefined ? run.workflow_id === workflow.id : matches(run, name);
 }
 
 const created = (r) => Date.parse(r.created_at);
@@ -53,12 +59,12 @@ function judge(name, run, { now, failureGraceMs }, via = '') {
 
 // runs: this commit's runs. earlier(name): the workflow's runs on the branch, for a name with none here.
 // cutoff: when this commit's runs were created; an earlier run is one created before it.
-export function evaluate(runs, names, { now, failureGraceMs, earlier = {}, cutoff = now }) {
+export function evaluate(runs, names, { now, failureGraceMs, earlier = {}, cutoff = now, workflows }) {
   const lines = [];
   let waiting = false;
   let failed = false;
   for (const name of names) {
-    const own = newest(runs.filter((r) => matches(r, name)));
+    const own = newest(runs.filter((r) => runOf(r, name, workflows)));
     let result;
     if (own) {
       result = judge(name, own, { now, failureGraceMs });
@@ -120,6 +126,8 @@ export async function main(env = process.env, { sleep = (ms) => new Promise((r) 
   const deadline = clock() + minutes(env.TIMEOUT_MINUTES, 60);
   const failureGraceMs = minutes(env.FAILURE_GRACE_MINUTES, 0);
   const self = String(env.GITHUB_RUN_ID ?? '');
+  // With no other run on the commit, this run's own start bounds what counts as earlier.
+  const selfCreated = self ? created(await gh(`/actions/runs/${self}`)) : clock();
   let last = '';
   for (;;) {
     const head = await gh(`/commits/${branch}`);
@@ -128,15 +136,15 @@ export async function main(env = process.env, { sleep = (ms) => new Promise((r) 
     }
     const runs = (await allPages(gh, `/actions/runs?head_sha=${env.SHA}&event=${event}&branch=${branch}`, 'workflow_runs'))
       .filter((r) => String(r.id) !== self);
-    const cutoff = runs.length ? Math.min(...runs.map(created)) : clock();
+    const cutoff = runs.length ? Math.min(...runs.map(created)) : selfCreated;
     const earlier = {};
     for (const name of names) {
-      if (runs.some((r) => matches(r, name))) continue;
+      if (runs.some((r) => runOf(r, name, workflows))) continue;
       const workflow = workflows.find((w) => w.state === 'active' && matches(w, name));
       earlier[name] = (await gh(`/actions/workflows/${workflow.id}/runs?branch=${branch}&event=${event}&per_page=30`)).workflow_runs
         .filter((r) => String(r.id) !== self && r.head_sha !== env.SHA);
     }
-    const result = evaluate(runs, names, { now: clock(), failureGraceMs, earlier, cutoff });
+    const result = evaluate(runs, names, { now: clock(), failureGraceMs, earlier, cutoff, workflows });
     const text = result.lines.join('\n');
     if (text !== last) { log(text); last = text; }
     if (result.state !== 'wait') return result;
@@ -148,11 +156,14 @@ export async function main(env = process.env, { sleep = (ms) => new Promise((r) 
 export async function cli(env = process.env) {
   try {
     const result = await main(env);
-    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `result=${result.state === 'superseded' ? 'superseded' : 'pass'}\n`);
+    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `result=${result.state}\n`);
     if (result.state === 'pass') {
       console.log('Post-merge checks passed; publishing can go ahead.');
+    } else if (result.state === 'superseded' && env.ON_SUPERSEDED === 'skip') {
+      console.log(`::notice::${result.lines.join(' ')} Skip publishing (result=superseded).`);
     } else if (result.state === 'superseded') {
-      console.log(`::notice::${result.lines.join(' ')}`);
+      console.log(`::error::${result.lines.join(' ')} This build is not published.`);
+      process.exitCode = 1;
     } else {
       const why = result.state === 'timeout' ? 'did not finish in time' : 'did not pass';
       console.log(`::error::Post-merge checks ${why}, so this build is not published:%0A${result.lines.join('%0A')}`);

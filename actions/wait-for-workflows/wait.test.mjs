@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseNames, matches, newest, unknownNames, evaluate, github, main } from './wait.mjs';
+import { parseNames, matches, runOf, newest, unknownNames, evaluate, github, main } from './wait.mjs';
 
 const T0 = Date.parse('2026-12-22T01:00:00Z');
 const SHA = 'a'.repeat(40);
@@ -76,6 +76,7 @@ test('a failed run inside the failure grace keeps waiting for a re-run', () => {
 // A fake GitHub for main(): head, workflows, this commit's runs, and per-workflow branch runs.
 function fakeGitHub({ heads, workflows, commitRuns, branchRuns = {} }) {
   return async (path) => {
+    if (path.startsWith('/actions/runs/')) return { created_at: '2026-12-22T01:05:00Z' };
     if (path.startsWith('/commits/')) return { sha: heads.length > 1 ? heads.shift() : heads[0] };
     if (path.startsWith('/actions/workflows?')) return { workflows };
     const id = path.match(/^\/actions\/workflows\/(\d+)\/runs/)?.[1];
@@ -126,4 +127,11 @@ test('github retries server errors but not client errors', async () => {
   const denied = async () => { calls++; return { ok: false, status: 403, text: async () => 'no' }; };
   await assert.rejects(github({ GITHUB_REPOSITORY: 'o/r' }, { fetchImpl: denied, sleep: async () => {} })('/x'), /403/);
   assert.equal(calls, 1);
+});
+
+test('runOf matches runs through their workflow id, whatever the run-name', () => {
+  const wf = [{ id: 7, name: 'CI', path: '.github/workflows/ci.yml', state: 'active' }];
+  assert.ok(runOf({ workflow_id: 7, name: 'CI for abc123' }, 'CI', wf));
+  assert.ok(!runOf({ workflow_id: 8, name: 'CI' }, 'CI', wf));
+  assert.ok(runOf({ name: 'CI' }, 'CI', undefined));
 });

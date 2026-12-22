@@ -3,8 +3,9 @@ description: >-
   Waits until the named workflows have passed for one commit and fails otherwise. Put it right before a
   step that publishes a build, so the build can be made while the slower post-merge checks run, and is
   only published once they pass. A workflow that didn't run on the commit (path filter) counts by its
-  newest earlier run on the branch. Ends early with output result=superseded when the branch moves on;
-  skip publishing then. The job needs `actions: read`.
+  newest earlier run on the branch. Ends early when the branch moves on: the step fails then,
+  unless on-superseded is skip and the publish step checks result == 'pass'. The job needs
+  `actions: read` (private repos also `contents: read`).
 inputs:
   workflows:
     description: Workflow names (or file names such as ci.yml) to wait for, one per line or comma-separated
@@ -21,12 +22,15 @@ inputs:
   timeout-minutes:
     description: Give up (and fail) after this many minutes
     default: '60'
+  on-superseded:
+    description: "fail (default) or skip: what to do when the branch moves past the commit. With skip the step passes with result=superseded, so guard the publish step with result == 'pass'"
+    default: fail
   failure-grace-minutes:
     description: Minutes a failed run may still be re-run (for example by a runner-retry workflow) before it counts as failed
     default: '0'
 outputs:
   result:
-    description: pass, or superseded when the branch moved past the commit (don't publish then)
+    description: pass, superseded (branch moved past the commit; don't publish), fail or timeout
     value: ${{ steps.wait.outputs.result }}
 runs:
   using: composite
@@ -44,5 +48,6 @@ runs:
         TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
         BRANCH: ${{ inputs.branch }}
         FAILURE_GRACE_MINUTES: ${{ inputs.failure-grace-minutes }}
+        ON_SUPERSEDED: ${{ inputs.on-superseded }}
         SCRIPT: ${{ github.action_path }}/wait.mjs
       run: node --input-type=module -e "await (await import(process.env.SCRIPT)).cli()"

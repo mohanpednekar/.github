@@ -297,6 +297,7 @@ jobs:
           sha: ${{ needs.plan.outputs.sha }}
           branch: ${{ inputs.branch }}
           timeout-minutes: ${{ inputs.checks-timeout-minutes }}
+          on-superseded: skip
 
       - name: Still the newest commit?
         id: newest
@@ -314,7 +315,7 @@ jobs:
             echo "ship=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Only a run that waited can have been overtaken; a manual upload ships what was asked.
+          # Without a wait nothing can have overtaken the run; a manual run that didn't wait ships what was asked.
           if [ "$WAITED" = true ] && [ "$EVENT" != workflow_dispatch ]; then
             head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)"
             if [ "$head" != "$SHA" ]; then
