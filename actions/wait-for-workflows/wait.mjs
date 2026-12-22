@@ -7,7 +7,8 @@
 // Env: GH_TOKEN, GITHUB_REPOSITORY, SHA, WORKFLOWS (names or file names, one per line or comma-separated),
 // BRANCH (the branch that ships), optional GITHUB_API_URL, GITHUB_RUN_ID (never waits on itself),
 // GITHUB_OUTPUT, EVENT (default push), TIMEOUT_MINUTES (default 60), FAILURE_GRACE_MINUTES (default 0:
-// how long a failed run may still be re-run before it counts as failed).
+// how long a failed run may still be re-run before it counts as failed), DISCOVERY_GRACE_MINUTES
+// (default 2: how long after the commit's first run a missing run may still be on its way).
 //
 // A workflow with no run on the commit (a path filter skipped it) is judged by its newest run on BRANCH
 // from before this commit: that run covers this commit's code, so it has to have passed too. A listed
@@ -59,7 +60,8 @@ function judge(name, run, { now, failureGraceMs }, via = '') {
 
 // runs: this commit's runs. earlier(name): the workflow's runs on the branch, for a name with none here.
 // cutoff: when this commit's runs were created; an earlier run is one created before it.
-export function evaluate(runs, names, { now, failureGraceMs, earlier = {}, cutoff = now, workflows }) {
+// discoveryGraceMs: how long after the commit's first run (cutoff) a missing run may still appear.
+export function evaluate(runs, names, { now, failureGraceMs, earlier = {}, cutoff = now, workflows, discoveryGraceMs = 0 }) {
   const lines = [];
   let waiting = false;
   let failed = false;
@@ -68,6 +70,8 @@ export function evaluate(runs, names, { now, failureGraceMs, earlier = {}, cutof
     let result;
     if (own) {
       result = judge(name, own, { now, failureGraceMs });
+    } else if (now - cutoff < discoveryGraceMs) {
+      result = { state: 'wait', line: `${name}: no run on this commit yet` };
     } else {
       const before = newest((earlier[name] ?? []).filter((r) => created(r) <= cutoff));
       result = before
@@ -125,6 +129,7 @@ export async function main(env = process.env, { sleep = (ms) => new Promise((r) 
   const minutes = (value, fallback) => (value === undefined || value === '' ? fallback : Number(value)) * 60_000;
   const deadline = clock() + minutes(env.TIMEOUT_MINUTES, 60);
   const failureGraceMs = minutes(env.FAILURE_GRACE_MINUTES, 0);
+  const discoveryGraceMs = minutes(env.DISCOVERY_GRACE_MINUTES, 2);
   const self = String(env.GITHUB_RUN_ID ?? '');
   // With no other run on the commit, this run's own start bounds what counts as earlier.
   const selfCreated = self ? created(await gh(`/actions/runs/${self}`)) : clock();
@@ -144,7 +149,7 @@ export async function main(env = process.env, { sleep = (ms) => new Promise((r) 
       earlier[name] = (await gh(`/actions/workflows/${workflow.id}/runs?branch=${branch}&event=${event}&per_page=30`)).workflow_runs
         .filter((r) => String(r.id) !== self && r.head_sha !== env.SHA);
     }
-    const result = evaluate(runs, names, { now: clock(), failureGraceMs, earlier, cutoff, workflows });
+    const result = evaluate(runs, names, { now: clock(), failureGraceMs, earlier, cutoff, workflows, discoveryGraceMs });
     const text = result.lines.join('\n');
     if (text !== last) { log(text); last = text; }
     if (result.state !== 'wait') return result;

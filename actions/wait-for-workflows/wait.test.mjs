@@ -106,7 +106,7 @@ test('main ends early when the branch moves on', async () => {
 });
 
 test('main uses the earlier branch run for a workflow that skipped this commit', async () => {
-  const env = { WORKFLOWS: 'CI\nMobile build', SHA, BRANCH: 'main' };
+  const env = { WORKFLOWS: 'CI\nMobile build', SHA, BRANCH: 'main', DISCOVERY_GRACE_MINUTES: '0' };
   const branchRuns = { 2: [run('Mobile build', 'completed', 'failure', { head_sha: 'b'.repeat(40), created_at: '2026-12-22T00:30:00Z', updated_at: '2026-12-22T00:40:00Z' })] };
   const r = await main(env, { clock: () => T0 + 60_000, sleep: async () => {}, log() {}, gh: fakeGitHub({ heads: [SHA], workflows, commitRuns: [[run('CI', 'completed', 'success')]], branchRuns }) });
   assert.equal(r.state, 'fail');
@@ -134,4 +134,11 @@ test('runOf matches runs through their workflow id, whatever the run-name', () =
   assert.ok(runOf({ workflow_id: 7, name: 'CI for abc123' }, 'CI', wf));
   assert.ok(!runOf({ workflow_id: 8, name: 'CI' }, 'CI', wf));
   assert.ok(runOf({ name: 'CI' }, 'CI', undefined));
+});
+
+test('a missing run waits out the discovery grace before the fallback applies', () => {
+  const prior = run('Mobile build', 'completed', 'success', { head_sha: 'b'.repeat(40), created_at: '2026-12-22T00:30:00Z' });
+  const o = { failureGraceMs: 0, cutoff: T0, earlier: { 'Mobile build': [prior] }, discoveryGraceMs: 2 * 60_000 };
+  assert.equal(evaluate([], ['Mobile build'], { ...o, now: T0 + 60_000 }).state, 'wait');
+  assert.equal(evaluate([], ['Mobile build'], { ...o, now: T0 + 3 * 60_000 }).state, 'pass');
 });

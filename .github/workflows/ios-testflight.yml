@@ -196,7 +196,9 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
-      actions: read # wait-for-workflows
+      # wait-for-workflows. Callers must grant it too (a called workflow can't raise permissions),
+      # even without the gate: a caller that grants only contents: read fails at startup.
+      actions: read
     # One upload at a time per repo; a newer pending upload replaces an older pending one.
     concurrency:
       group: ios-testflight-upload-${{ github.repository }}
