@@ -42,6 +42,7 @@
 #         dev-group: App Dev
 #         nightly-group: App Nightly
 #         internal-only: ${{ github.event_name != 'workflow_dispatch' || inputs.internal_only }}
+#         internal-build-settings: APP_DEV_MODE=YES   # optional: compiled into internal-only builds alone
 #         wait-for-workflows: |
 #           CI
 #           CodeQL
@@ -107,6 +108,10 @@ on:
         description: Upload as internal testing only
         type: boolean
         default: true
+      internal-build-settings:
+        description: Extra xcodebuild build settings (KEY=VALUE, one per line) for internal-only archives alone, such as a flag that compiles in a dev mode; ignored when internal-only is false
+        type: string
+        default: ''
       wait-minutes:
         description: Minutes for Apple to process the build and the dev group to list it
         type: number
@@ -255,8 +260,24 @@ jobs:
           BUILD_NUMBER: ${{ steps.number.outputs.build }}
           OVERRIDE_BUNDLE_ID: ${{ inputs.override-bundle-id }}
           AD_HOC_ARCHIVE: ${{ inputs.ad-hoc-archive }}
+          INTERNAL_BUILD_SETTINGS: ${{ inputs.internal-build-settings }}
         run: |
           set -o pipefail
+          # Internal-only builds never reach external testers or the App Store, so they alone may
+          # carry the caller's internal settings (a dev mode, for example).
+          internal_args=()
+          if [ "$INTERNAL_ONLY" = true ] && [ -n "$INTERNAL_BUILD_SETTINGS" ]; then
+            while IFS= read -r setting; do
+              setting="$(printf '%s' "$setting" | xargs)"
+              [ -z "$setting" ] && continue
+              if ! printf '%s' "$setting" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$'; then
+                echo "::error::internal-build-settings lines must look like KEY=VALUE without spaces: $setting"
+                exit 1
+              fi
+              internal_args+=("$setting")
+            done <<< "$INTERNAL_BUILD_SETTINGS"
+            printf 'Internal-only build settings: `%s`\n' "${internal_args[*]}" >> "$GITHUB_STEP_SUMMARY"
+          fi
           bundle_args=()
           if [ "$OVERRIDE_BUNDLE_ID" = true ]; then bundle_args=(PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID"); fi
           signing_args=()
@@ -266,7 +287,7 @@ jobs:
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" "${bundle_args[@]}" "${signing_args[@]}" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" "${bundle_args[@]}" "${signing_args[@]}" "${internal_args[@]}" \
             archive | tail -n 80
 
       - name: Verify embedded Apple Watch app in archive
