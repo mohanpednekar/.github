@@ -268,7 +268,9 @@ jobs:
           internal_args=()
           if [ "$INTERNAL_ONLY" = true ] && [ -n "$INTERNAL_BUILD_SETTINGS" ]; then
             while IFS= read -r setting; do
-              setting="$(printf '%s' "$setting" | xargs)"
+              # Trim surrounding spaces only; quotes and backslashes in the value stay as written.
+              setting="${setting#"${setting%%[![:space:]]*}"}"
+              setting="${setting%"${setting##*[![:space:]]}"}"
               [ -z "$setting" ] && continue
               if ! printf '%s' "$setting" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$'; then
                 echo "::error::internal-build-settings lines must look like KEY=VALUE without spaces: $setting"
