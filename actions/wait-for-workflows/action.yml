@@ -1,0 +1,41 @@
+name: Wait for workflows
+description: >-
+  Waits until the named workflows have finished on one commit and fails unless every one passed. Put it
+  right before a step that publishes a build, so the build can be made while the slower post-merge checks
+  run, and is only published once they pass. The job needs `actions: read`.
+inputs:
+  workflows:
+    description: Workflow names (or file names such as ci.yml) to wait for, one per line or comma-separated
+    required: true
+  sha:
+    description: Commit whose runs count
+    required: true
+  event:
+    description: Event of the runs that count
+    default: push
+  timeout-minutes:
+    description: Give up (and fail) after this many minutes
+    default: '60'
+  missing-grace-minutes:
+    description: A workflow with no run on the commit after this many minutes didn't trigger (for example a path filter) and doesn't block
+    default: '5'
+  failure-grace-minutes:
+    description: Minutes a failed run may still be re-run (for example by a runner-retry workflow) before it counts as failed
+    default: '0'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WORKFLOWS: ${{ inputs.workflows }}
+        SHA: ${{ inputs.sha }}
+        EVENT: ${{ inputs.event }}
+        TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        MISSING_GRACE_MINUTES: ${{ inputs.missing-grace-minutes }}
+        FAILURE_GRACE_MINUTES: ${{ inputs.failure-grace-minutes }}
+        SCRIPT: ${{ github.action_path }}/wait.mjs
+      run: node "$SCRIPT"
