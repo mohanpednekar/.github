@@ -96,3 +96,11 @@ test('config prevents unregistered owners, duplicate tasks and dispatch injectio
   assert.throws(()=>readConfig(JSON.stringify([config[0],config[0]]),'owner'));
   assert.throws(()=>readConfig(JSON.stringify([{repository:'owner/app',tasks:[{id:'dev',workflow:'x.yml',trigger:'change',inputs:{queue_id:'bad'}}]}]),'owner'));
 });
+
+test('stale dispatch before any Mac does not consume daily slot',async()=>{
+  const f=fixture(); await f.step({now:now+16*3600000});
+  const key=f.state.active.key;assert.notEqual(key,'owner/alpha:dev');
+  f.run={status:'completed',head_sha:'new',conclusion:'failure',run_attempt:1};
+  assert.equal((await f.step()).conclusion,'stale-before-admission');
+  assert.equal(f.state.completed[key],undefined);
+});

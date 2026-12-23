@@ -65,6 +65,14 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     if (a.retryAttempt) { delete a.retryAttempt; await save(state); }
     if (!terminal(run)) return {status:'active',runId:a.runId};
     const jobs=await api.jobs(a.repository,a.runId);
+    // A main-branch move between selection and dispatch is rejected by the Linux guard.
+    // No Mac ran, so a daily/weekly slot is still due (and a manual request is restored).
+    if (run.head_sha && run.head_sha !== a.sha && !jobs.some(j=>mac(j) && j.runner_name)) {
+      if (a.manual) state.manual.unshift(a.manual);
+      state.active=null;
+      await save(state);
+      return {status:'finished',runId:a.runId,conclusion:'stale-before-admission'};
+    }
     if (canRetry(run,jobs)) {
       if (now-Date.parse(run.updated_at) < Math.min(run.run_attempt*120000,600000))
         return {status:'retry-backoff',runId:a.runId};
@@ -110,7 +118,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
   const next=candidates[0]; if (!next) return {status:'idle'};
   const {p,t,sha,key,slot}=next;
   const queueId=uuid();
-  state.active={repository:p.repository,workflow:t.workflow,queueId,key,slot,sha};
+  state.active={repository:p.repository,workflow:t.workflow,queueId,key,slot,sha,...(next.manual?{manual:next.manual}:{})};
   if (next.manual) state.manual=state.manual.filter(m=>m.id!==next.manual.id);
   await save(state);
   const runId=await api.dispatch(p.repository,t.workflow,p.branch,{...t.inputs,queue_id:queueId,expected_sha:sha});

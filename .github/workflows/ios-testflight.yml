@@ -334,7 +334,7 @@ jobs:
           sha: ${{ needs.plan.outputs.sha }}
           branch: ${{ inputs.branch }}
           timeout-minutes: ${{ inputs.checks-timeout-minutes }}
-          on-superseded: skip
+          on-superseded: ${{ inputs.pinned-sha != '' && 'continue-exact' || 'skip' }}
 
       - name: Still the newest commit?
         id: newest
@@ -345,10 +345,12 @@ jobs:
           SHA: ${{ needs.plan.outputs.sha }}
           WAITED: ${{ inputs.wait-for-workflows != '' }}
           CHECKS: ${{ steps.checks.outputs.result }}
+          PINNED: ${{ inputs.pinned-sha != '' }}
         run: |
           set -euo pipefail
           # The checks stop waiting once the branch moves on; then that commit's run ships instead.
           if [ "$CHECKS" = superseded ]; then
+            if [ "$PINNED" = true ]; then echo "::error::Admitted commit must not be superseded"; exit 1; fi
             echo "ship=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

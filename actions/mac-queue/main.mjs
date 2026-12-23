@@ -65,8 +65,13 @@ async function save(state) {
 async function load() {
   const ref=await own(refPath,{allow404:true});
   if (!ref) {
-    await own('/repos/'+repository+'/git/refs',{method:'POST',body:{ref:'refs/heads/'+branch,sha:initialCommit}});
-    const state=emptyState(); await save(state); return state;
+    // Publish the initial state branch atomically: if interrupted before create-ref,
+    // there is no branch and no admitted child; the next poll may safely bootstrap.
+    const state=emptyState();
+    const commit=await own('/repos/'+repository+'/git/commits/'+initialCommit);
+    const tree=await own('/repos/'+repository+'/git/trees',{method:'POST',body:{base_tree:commit.tree.sha,tree:[{path:'mac-queue-state.json',mode:'100644',type:'blob',content:JSON.stringify(state,null,2)+'\n'}]}});
+    const created=await own('/repos/'+repository+'/git/commits',{method:'POST',body:{message:'Initialize macOS queue state [skip ci]',tree:tree.sha,parents:[initialCommit]}});
+    await own('/repos/'+repository+'/git/refs',{method:'POST',body:{ref:'refs/heads/'+branch,sha:created.sha}});
   }
   const data=await own(filePath+'?ref='+branch);
   blob=data.sha; 

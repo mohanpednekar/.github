@@ -49,9 +49,9 @@ export function unknownNames(workflows, names) {
   return names.filter((name) => !active.some((w) => matches(w, name)));
 }
 
-function judge(name, run, { now, failureGraceMs }, via = '') {
+function judge(name, run, { now, failureGraceMs, exact = false }, via = '') {
   if (run.status !== 'completed') return { state: 'wait', line: `${name}${via}: ${run.status} (${run.html_url})` };
-  if (PASSING.has(run.conclusion)) return { state: 'pass', line: `${name}${via}: ${run.conclusion}` };
+  if (exact ? run.conclusion === 'success' : PASSING.has(run.conclusion)) return { state: 'pass', line: `${name}${via}: ${run.conclusion}` };
   if (now - Date.parse(run.updated_at) < failureGraceMs) {
     return { state: 'wait', line: `${name}${via}: ${run.conclusion}, waiting in case it is re-run (${run.html_url})` };
   }
@@ -61,7 +61,7 @@ function judge(name, run, { now, failureGraceMs }, via = '') {
 // runs: this commit's runs. earlier(name): the workflow's runs on the branch, for a name with none here.
 // cutoff: when this commit's runs were created; an earlier run is one created before it.
 // discoveryGraceMs: how long after the commit's first run (cutoff) a missing run may still appear.
-export function evaluate(runs, names, { now, failureGraceMs, earlier = {}, cutoff = now, workflows, discoveryGraceMs = 0 }) {
+export function evaluate(runs, names, { now, failureGraceMs, earlier = {}, cutoff = now, workflows, discoveryGraceMs = 0, exact = false }) {
   const lines = [];
   let waiting = false;
   let failed = false;
@@ -69,8 +69,8 @@ export function evaluate(runs, names, { now, failureGraceMs, earlier = {}, cutof
     const own = newest(runs.filter((r) => runOf(r, name, workflows)));
     let result;
     if (own) {
-      result = judge(name, own, { now, failureGraceMs });
-    } else if (now - cutoff < discoveryGraceMs) {
+      result = judge(name, own, { now, failureGraceMs, exact });
+    } else if (exact || now - cutoff < discoveryGraceMs) {
       result = { state: 'wait', line: `${name}: no run on this commit yet` };
     } else {
       const before = newest((earlier[name] ?? []).filter((r) => created(r) <= cutoff));
@@ -133,23 +133,26 @@ export async function main(env = process.env, { sleep = (ms) => new Promise((r) 
   const self = String(env.GITHUB_RUN_ID ?? '');
   // With no other run on the commit, this run's own start bounds what counts as earlier.
   const selfCreated = self ? created(await gh(`/actions/runs/${self}`)) : clock();
+  const exact = env.ON_SUPERSEDED === 'continue-exact';
   let last = '';
   for (;;) {
-    const head = await gh(`/commits/${branch}`);
-    if (head.sha !== env.SHA) {
-      return { state: 'superseded', lines: [`${env.BRANCH} moved on to ${head.sha}; that commit's run ships instead.`] };
+    if (!exact) {
+      const head = await gh(`/commits/${branch}`);
+      if (head.sha !== env.SHA) {
+        return { state: 'superseded', lines: [`${env.BRANCH} moved on to ${head.sha}; that commit's run ships instead.`] };
+      }
     }
     const runs = (await allPages(gh, `/actions/runs?head_sha=${env.SHA}&event=${event}&branch=${branch}`, 'workflow_runs'))
       .filter((r) => String(r.id) !== self);
     const cutoff = runs.length ? Math.min(...runs.map(created)) : selfCreated;
     const earlier = {};
     for (const name of names) {
-      if (runs.some((r) => runOf(r, name, workflows))) continue;
+      if (exact || runs.some((r) => runOf(r, name, workflows))) continue;
       const workflow = workflows.find((w) => w.state === 'active' && matches(w, name));
       earlier[name] = (await gh(`/actions/workflows/${workflow.id}/runs?branch=${branch}&event=${event}&per_page=30`)).workflow_runs
         .filter((r) => String(r.id) !== self && r.head_sha !== env.SHA);
     }
-    const result = evaluate(runs, names, { now: clock(), failureGraceMs, earlier, cutoff, workflows, discoveryGraceMs });
+    const result = evaluate(runs, names, { now: clock(), failureGraceMs, earlier, cutoff, workflows, discoveryGraceMs, exact });
     const text = result.lines.join('\n');
     if (text !== last) { log(text); last = text; }
     if (result.state !== 'wait') return result;
