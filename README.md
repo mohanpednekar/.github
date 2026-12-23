@@ -59,3 +59,55 @@ CI rejects repo names in the plugin, as a reminder.
 
 Every repo that calls `label-community-issues.yml` labels outside issues `community`. All of them across
 my repos: [open community issues](https://github.com/issues?q=is%3Aissue+is%3Aopen+label%3Acommunity+user%3Amohanpednekar).
+
+
+## Shared macOS scheduling (opt-in)
+
+The Linux-only `.github/workflows/mac-queue.yml` is a single durable admission controller,
+not a second layer of Mac runners. The controller records the active child workflow run
+in the public `mac-queue-state` branch and waits for that entire run to finish, including
+distribution. It does not look at the next commit while a child is active. A dropped,
+unassigned Mac job can retry on the same run (bounded); a real failure is terminal.
+Dispatch ambiguity or missing authorization fails closed. Nothing cancels active work.
+
+**Migrate before enabling:** make every Mac-bearing entrypoint dispatch-only from the
+queue, with a Linux prerequisite using `actions/mac-admission`. Inputs must contain
+`queue_id` and `expected_sha`, and the child must set
+`run-name: macq:${{ inputs.queue_id }}`. The guard checks the exact repo, workflow, run ID,
+request ID and commit against the durable grant before any Mac job is requested.
+Do not directly re-run Mac jobs in the Actions UI; request work through the controller;
+GitHub's re-run-failed-jobs mechanism can retain old successful prerequisites. The
+controller alone handles its own bounded infrastructure retries. Owners can
+always override their repository workflows, so this is a scheduler, not a security
+boundary against repository administrators.
+
+Configure the queue repository only after both callers are converted and no old
+unregistered Mac path remains:
+- `MAC_QUEUE_TARGETS` repository variable: JSON array of public repositories owned by
+  this account (queue state contains repo/run/SHA, never signing credentials).
+  Each project has `repository`, optional `branch` (main by default),
+  `watchWorkflows` (names of old or other Mac-bearing workflows to drain) and
+  `tasks`: objects with unique `id`, `workflow` filename, `trigger`
+  (`change`, `daily`, `weekly`, `manual`) and optional fixed string `inputs`.
+- `MAC_QUEUE_TOKEN` secret: cross-repository fine-grained credential restricted to
+  registered project repos, **Actions read/write and Contents read**. The controller's
+  own GITHUB_TOKEN writes only the state branch. Do not include private projects in this
+  public queue or put signing/API credentials in the state.
+- `MAC_QUEUE_ENABLED=true` only after the above are verified. Start with a normal
+  manual poll, then the five-minute poll continues. Manual requests specify a registered
+  repository and task ID; never infer release/submit credentials or actions from a request.
+
+Daily validation uses `actions/pin-dev-receipt` with the Dev workflow filename;
+it selects a successful distribution receipt, validates the source SHA, run ID and
+version/build, and outputs the exact target. Run full native checks on that source,
+then use `actions/testflight-groups` command `promote-exact` with the pinned version/build
+only on success. A newer Dev upload cannot change the selected target. A failed check
+does not change Nightly. No rebuild is needed. The shared upload workflow emits a
+`dev-receipt` artifact only after confirmed internal Dev distribution; legacy callers
+can continue without the new opt-in until migrated.
+
+If dispatch or retry acknowledgement is lost, inspect the stored request and exact
+child run before resolving it; never delete/reset the state while any Mac chain
+could still be running. Disable the controller and drain queues before migration
+rollback. The queue's tests exercise two projects, stale grants, ambiguous dispatch,
+retry, terminal failure, priority and exact build promotion.

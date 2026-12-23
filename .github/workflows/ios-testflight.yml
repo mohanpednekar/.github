@@ -96,6 +96,10 @@ on:
         description: The only branch that ships
         type: string
         default: main
+      pinned-sha:
+        description: Exact centrally admitted workflow_dispatch commit; no supersession after admission
+        type: string
+        default: ''
       runner:
         description: macOS runner label for the archive
         type: string
@@ -162,6 +166,7 @@ jobs:
           BRANCH: ${{ inputs.branch }}
           VERSION_FILE: ${{ inputs.version-file }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          PINNED_SHA: ${{ inputs.pinned-sha }}
           HAS_SECRETS: ${{ secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8 != '' && secrets.APPLE_TEAM_ID != '' }}
         run: |
           set -euo pipefail
@@ -178,7 +183,14 @@ jobs:
             echo "::error::Uploads run only from $BRANCH."
             exit 1
           fi
-          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)"
+          if [ -n "$PINNED_SHA" ]; then
+            if [ "$EVENT" != workflow_dispatch ] || ! [[ "$PINNED_SHA" =~ ^[0-9a-f]{40}$ ]] || [ "$RUN_SHA" != "$PINNED_SHA" ]; then
+              echo "::error::Dispatched commit does not match admitted SHA"; exit 1
+            fi
+            head="$PINNED_SHA"
+          else
+            head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)"
+          fi
           if [ "$RUN_SHA" != "$head" ]; then
             echo "::notice::$BRANCH has moved on to $head; the newer commit's run will ship it."
             echo "upload=false" >> "$GITHUB_OUTPUT"
@@ -410,6 +422,24 @@ jobs:
           version: ${{ needs.plan.outputs.version }}
           build: ${{ needs.upload.outputs.build }}
           wait-minutes: ${{ inputs.wait-minutes }}
+
+      - name: Record confirmed internal Dev upload
+        if: inputs.internal-only
+        env:
+          SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          BUILD: ${{ needs.upload.outputs.build }}
+        run: |
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" --arg version "$VERSION" --arg build "$BUILD" --arg run_id "$GITHUB_RUN_ID" '{repo:$repo,sha:$sha,version:$version,build:$build,run_id:$run_id}' > dev-receipt.json
+      - name: Publish immutable Dev build receipt
+        if: inputs.internal-only
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-receipt
+          path: dev-receipt.json
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true
 
   nightly:
     if: github.event_name == 'schedule' && github.ref == format('refs/heads/{0}', inputs.branch) && inputs.nightly-group != ''

@@ -1,0 +1,21 @@
+name: Require central macOS admission
+description: Linux-only guard before any job can request a Mac. Never grants on a missing or stale lease.
+inputs:
+  queue-id:
+    description: Unique ID passed by the shared Mac queue.
+    required: true
+  expected-sha:
+    description: Exact main commit selected for this workflow.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+    - shell: bash
+      env:
+        QUEUE_ID: ${{ inputs.queue-id }}
+        EXPECTED_SHA: ${{ inputs.expected-sha }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node "${{ github.action_path }}/admission.mjs"

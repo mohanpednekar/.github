@@ -3,6 +3,7 @@
 // already-uploaded build into the app's internal tester groups.
 //
 //   node testflight.mjs distribute <version> <build>   # after an upload: wait, then add to the dev group
+//   node testflight.mjs promote-exact <version> <build>   # only a tested Dev build
 //   node testflight.mjs promote-nightly                 # newest dev-group build into the nightly group
 //
 // Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, BUNDLE_ID, TESTFLIGHT_DEV_GROUP (internal group name),
@@ -142,10 +143,31 @@ export async function promoteNightly(asc, env) {
   console.log(`${nightly.attributes.name} has build ${target.attributes.version}.`);
 }
 
+
+export async function promoteExact(asc, env, version, number) {
+  if (!versionPattern.test(version) || !numberPattern.test(number)) throw new Error('Need an exact version (x.y.z) and build number.');
+  const app = await appId(asc, required(env, 'BUNDLE_ID'));
+  const dev = await internalGroup(asc, app, required(env, 'TESTFLIGHT_DEV_GROUP'));
+  const nightly = await internalGroup(asc, app, required(env, 'TESTFLIGHT_NIGHTLY_GROUP'));
+  if (dev.id === nightly.id || nightly.attributes.hasAccessToAllBuilds !== false) {
+    throw new Error('Nightly must be a different internal group with automatic distribution off.');
+  }
+  const builds = await asc(`/v1/builds?filter[app]=${app}&filter[version]=${number}&filter[preReleaseVersion.version]=${version}&limit=2`);
+  if (builds.length !== 1 || builds[0].attributes.version !== number ||
+      builds[0].attributes.processingState !== 'VALID' || builds[0].attributes.expired !== false)
+    throw new Error(`The tested build ${version} (${number}) is not uniquely available and valid.`);
+  const target=builds[0];
+  if (!(await groupBuilds(asc, dev)).some(b => b.id === target.id))
+    throw new Error(`The tested build ${version} (${number}) is not in the Dev group.`);
+  if (!await ensureInGroup(asc, nightly, target.id)) throw new Error(`Nightly has not listed ${version} (${number}).`);
+  console.log(`${nightly.attributes.name} has tested build ${version} (${number}).`);
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, ...args] = process.argv.slice(2);
   const asc = client(process.env);
   const run = command === 'distribute' ? distribute(asc, process.env, ...args)
+    : command === 'promote-exact' ? promoteExact(asc, process.env, ...args)
     : command === 'promote-nightly' ? promoteNightly(asc, process.env)
     : Promise.reject(new Error(`Unknown command: ${command}`));
   run.catch((error) => {

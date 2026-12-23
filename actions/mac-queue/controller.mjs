@@ -1,0 +1,119 @@
+// One durable admission controller for every registered macOS workflow.
+// No signing secrets leave the application repositories.
+import { randomUUID } from 'node:crypto';
+
+const terminal = r => r.status === 'completed';
+const mac = j => (j.labels || []).some(l => /macos|xcode/i.test(l));
+const dropped = j => mac(j) && j.conclusion === 'cancelled' &&
+  !j.runner_name && !(j.steps || []).length;
+const realFailure = j => ['failure', 'timed_out', 'startup_failure'].includes(j.conclusion)
+  || (j.conclusion === 'cancelled' && !dropped(j));
+export function canRetry(run, jobs) {
+  return run.run_attempt < 8 && run.conclusion !== 'success' &&
+    jobs.some(dropped) && !jobs.some(realFailure);
+}
+export function readConfig(raw, owner) {
+  const value = JSON.parse(raw);
+  if (!Array.isArray(value) || !value.length) throw new Error('Configure registered projects first');
+  const ids = new Set();
+  return value.map(p => {
+    if (!p.repository?.startsWith(owner + '/') || !/^[\w.-]+\/[\w.-]+$/.test(p.repository) ||
+        !Array.isArray(p.tasks) || !p.tasks.length) throw new Error('Invalid registered project');
+    const workflow = w => typeof w === 'string' && /^[\w.-]+\.ya?ml$/.test(w);
+    for (const t of p.tasks) {
+      if (!/^[\w-]+$/.test(t.id) || !workflow(t.workflow) ||
+          !['change','daily','weekly','manual'].includes(t.trigger) ||
+          ids.has(p.repository + ':' + t.id)) throw new Error('Invalid or duplicate task');
+      ids.add(p.repository + ':' + t.id);
+      if (t.inputs && Object.keys(t.inputs).some(k => ['queue_id','expected_sha'].includes(k)))
+        throw new Error('Reserved dispatch inputs');
+      if (t.inputs && Object.values(t.inputs).some(v => typeof v !== 'string'))
+        throw new Error('Task inputs must be strings');
+    }
+    if (p.watchWorkflows && (!Array.isArray(p.watchWorkflows) || !p.watchWorkflows.every(workflow)))
+      throw new Error('Invalid legacy workflow list');
+    return {...p, branch: p.branch || 'main'};
+  });
+}
+export const emptyState = (now=Date.now()) => ({active:null, completed:{}, manual:[], startedAt:now});
+const day = n => Math.floor(n / 86400000);
+const week = n => Math.floor((day(n) + 3) / 7); // UTC week starts Monday
+const idOf = (p,t) => p.repository + ':' + t.id;
+// Polling steps never select another item while the admitted child is not terminal.
+export async function tick({state, projects, api, save, now=Date.now(), manual, uuid=randomUUID}) {
+  if (manual) {
+    const project = projects.find(p => p.repository === manual.repository);
+    const task = project?.tasks.find(t => t.id === manual.task && t.trigger === 'manual');
+    if (!task) throw new Error('Not a registered manual task');
+    if (!state.manual.some(r => r.id === manual.id) && !state.completed['manual:'+manual.id] && state.active?.key !== 'manual:'+manual.id) {
+      state.manual.push(manual);
+      await save(state);
+    }
+  }
+  let a=state.active;
+  if (a) {
+    if (!a.runId) {
+      // Dispatch may have succeeded even if the response was lost. Never dispatch again blindly.
+      const matches=await api.find(a.repository,a.workflow,a.queueId);
+      if (matches.length !== 1) return {status:'dispatch-uncertain',id:a.queueId,matches:matches.length};
+      a.runId=matches[0].id;
+      await save(state);
+    }
+    const run=await api.run(a.repository,a.runId);
+    if (a.retryAttempt && run.run_attempt < a.retryAttempt)
+      return {status:'retry-uncertain',runId:a.runId};
+    if (a.retryAttempt) { delete a.retryAttempt; await save(state); }
+    if (!terminal(run)) return {status:'active',runId:a.runId};
+    const jobs=await api.jobs(a.repository,a.runId);
+    if (canRetry(run,jobs)) {
+      if (now-Date.parse(run.updated_at) < Math.min(run.run_attempt*120000,600000))
+        return {status:'retry-backoff',runId:a.runId};
+      // Persist before the request; a lost response must not cause duplicate reruns.
+      a.retryAttempt=run.run_attempt+1;
+      await save(state);
+      await api.retry(a.repository,a.runId);
+      return {status:'retry-requested',runId:a.runId};
+    }
+    state.completed[a.key]={slot:a.slot, at:now, runId:a.runId, conclusion:run.conclusion};
+    state.active=null;
+    await save(state);
+    // Report this exact outcome before looking at other work on the next tick.
+    return {status:'finished',runId:a.runId,conclusion:run.conclusion};
+  }
+  // Initial migration and recovery: bail out if any tracked legacy or manually
+  // started Mac-bearing workflow is still running. No job is ever cancelled.
+  for (const p of projects) {
+    const workflows=[...new Set([...p.tasks.map(t=>t.workflow),...(p.watchWorkflows||[])])];
+    if (await api.hasActive(p.repository,workflows)) return {status:'legacy-active',repository:p.repository};
+  }
+  let candidates=[];
+  for (const p of projects) {
+    const sha=await api.head(p.repository,p.branch);
+    for (const t of p.tasks) {
+      const key=idOf(p,t);
+      if (t.trigger==='manual') {
+        for (const m of state.manual.filter(m=>m.repository===p.repository && m.task===t.id)) {
+          candidates.push({p,t,sha,key:'manual:'+m.id,slot:m.id,manual:m,priority:0,age:m.at});
+        }
+        continue;
+      }
+      const slot=t.trigger==='change'?sha:t.trigger==='daily'?String(day(now)):String(week(now));
+      const last=state.completed[key];
+      if (last?.slot===slot) continue;
+      // A daily/weekly check cannot starve in a constant stream of Dev commits.
+      const due=t.trigger==='daily'?day(now)*86400000:(week(now)*7-3)*86400000;
+      const overdue=t.trigger!=='change' && now-Math.max(due,state.startedAt??now)>=12*3600000;
+      candidates.push({p,t,sha,key,slot,priority:overdue?1:t.trigger==='change'?2:3,age:last?.at||0});
+    }
+  }
+  candidates.sort((a,b)=>a.priority-b.priority||a.age-b.age||a.key.localeCompare(b.key));
+  const next=candidates[0]; if (!next) return {status:'idle'};
+  const {p,t,sha,key,slot}=next;
+  const queueId=uuid();
+  state.active={repository:p.repository,workflow:t.workflow,queueId,key,slot,sha};
+  if (next.manual) state.manual=state.manual.filter(m=>m.id!==next.manual.id);
+  await save(state);
+  const runId=await api.dispatch(p.repository,t.workflow,p.branch,{...t.inputs,queue_id:queueId,expected_sha:sha});
+  if (runId) { state.active.runId=runId; await save(state); }
+  return {status:runId?'dispatched':'dispatch-uncertain',runId,queueId,repository:p.repository,task:t.id};
+}

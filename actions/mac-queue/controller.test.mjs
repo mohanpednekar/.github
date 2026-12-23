@@ -1,0 +1,98 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { tick, readConfig, emptyState, canRetry } from './controller.mjs';
+const config=readConfig(JSON.stringify(['alpha','beta'].map(repo=>({repository:'owner/'+repo,tasks:[
+  {id:'dev',workflow:'dev.yml',trigger:'change'},
+  {id:'nightly',workflow:'daily.yml',trigger:'daily'},
+  {id:'review',workflow:'weekly.yml',trigger:'weekly'},
+  {id:'screenshots',workflow:'screenshots.yml',trigger:'manual'}]}))), 'owner');
+const now=Date.UTC(2026,11,23,1);
+function fixture() {
+  const state=emptyState(now); const calls=[]; let stored, run={id:10,status:'in_progress',run_attempt:1};
+  let dropped=[],legacy=false,found=[],heads={'owner/alpha':'a','owner/beta':'b'};
+  const api={
+    head:async(repo)=>{calls.push(['head',repo]);return heads[repo]},
+    run:async(repo,id)=>{calls.push(['run',repo,id]);return run},
+    jobs:async()=>dropped,
+    hasActive:async(repo)=>{calls.push(['legacy',repo]);return legacy},
+    dispatch:async(repo,w,branch,inputs)=>{calls.push(['dispatch',repo,w,inputs]);return 10},
+    retry:async(repo,id)=>{calls.push(['retry',repo,id]);},
+    find:async(repo,file,id)=>{calls.push(['find',repo,file,id]);return found}
+  };
+  const save=async(s)=>{stored=structuredClone(s);calls.push(['save',stored.active?.runId]);};
+  const step=(extra={})=>tick({state,projects:config,api,save,now,uuid:()=> 'request-1',...extra});
+  return {state,calls,api,step,get stored(){return stored},set run(x){run=x},set jobs(x){dropped=x},set legacy(x){legacy=x},set found(x){found=x},heads};
+}
+test('one current chain to terminal across both repos; no pending HEAD lookup while active',async()=>{
+  const f=fixture();
+  assert.equal((await f.step()).status,'dispatched');
+  assert.equal(f.state.active.repository,'owner/alpha');
+  assert.equal(f.state.active.runId,10);
+  f.calls.length=0; f.heads['owner/beta']='b2';
+  assert.equal((await f.step()).status,'active');
+  assert.deepEqual(f.calls,[['run','owner/alpha',10]]);
+  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1};
+  f.calls.length=0;
+  assert.equal((await f.step()).status,'finished');
+  assert.equal(f.state.active,null);
+  assert.ok(!f.calls.some(c=>c[0]==='head'||c[0]==='dispatch'));
+  assert.equal((await f.step()).status,'dispatched');
+  assert.equal(f.state.active.repository,'owner/beta');
+  assert.equal(f.state.active.sha,'b2');
+});
+test('legacy chain blocks any admission and no HEAD lookups',async()=>{
+  const f=fixture();f.legacy=true;
+  assert.equal((await f.step()).status,'legacy-active');
+  assert.deepEqual(f.calls,[['legacy','owner/alpha']]);
+});
+test('lost dispatch response is recovered by exact unique run name, no duplicate dispatch',async()=>{
+  const f=fixture();f.api.dispatch=async()=>{throw Error('network')};
+  await assert.rejects(f.step(),/network/);
+  assert.equal(f.stored.active.queueId,'request-1'); assert.equal(f.stored.active.runId,undefined);
+  assert.equal((await f.step()).status,'dispatch-uncertain');
+  f.found=[{id:10}];
+  assert.equal((await f.step()).status,'active');
+  assert.equal(f.state.active.runId,10);
+  f.state.active.runId=undefined; f.found=[{id:10},{id:11}];
+  assert.equal((await f.step()).status,'dispatch-uncertain');
+});
+test('dropped Mac retries exact same run, never checks pending, waits for attempt change',async()=>{
+  const f=fixture();await f.step();
+  f.run={status:'completed',conclusion:'cancelled',run_attempt:1,updated_at:new Date(now-180000).toISOString()};
+  f.jobs=[{labels:['macos-26'],conclusion:'cancelled',steps:[]}];
+  f.calls.length=0;
+  assert.equal((await f.step()).status,'retry-requested');
+  assert.equal(f.stored.active.retryAttempt,2);
+  assert.deepEqual(f.calls,[['run','owner/alpha',10],['save',10],['retry','owner/alpha',10]]);
+  assert.equal((await f.step()).status,'retry-uncertain');
+  f.run={status:'in_progress',run_attempt:2};
+  assert.equal((await f.step()).status,'active');
+  assert.equal(f.state.active.retryAttempt,undefined);
+});
+test('real failure or exhausted attempts finish instead of retry',async()=>{
+  const jobs=[{labels:['macos-26'],conclusion:'cancelled',steps:[]},{conclusion:'failure'}];
+  assert.equal(canRetry({run_attempt:1,conclusion:'failure'},jobs),false);
+  assert.equal(canRetry({run_attempt:8,conclusion:'cancelled'},[jobs[0]]),false);
+  const f=fixture();await f.step();
+  f.run={status:'completed',conclusion:'failure',run_attempt:1};
+  f.jobs=jobs;
+  assert.equal((await f.step()).status,'finished');
+  assert.equal(f.state.completed['owner/alpha:dev'].conclusion,'failure');
+});
+test('overdue daily cannot starve; manual request recorded but not dispatched while active',async()=>{
+  const f=fixture();
+  await f.step({now:now+16*3600000});
+  assert.notEqual(f.state.active.key,'owner/alpha:dev');
+  const manual={id:'100',repository:'owner/beta',task:'screenshots',at:now};
+  assert.equal((await f.step({manual})).status,'active');
+  assert.equal(f.state.manual.length,1);
+  await f.step({manual});assert.equal(f.state.manual.length,1);
+  f.run={status:'completed',conclusion:'success',run_attempt:1};
+  await f.step();await f.step();assert.equal(f.state.active.key,'manual:100');
+  await f.step({manual});assert.equal(f.state.manual.length,0);
+});
+test('config prevents unregistered owners, duplicate tasks and dispatch injection',()=>{
+  assert.throws(()=>readConfig(JSON.stringify([{repository:'other/app',tasks:config[0].tasks}]),'owner'));
+  assert.throws(()=>readConfig(JSON.stringify([config[0],config[0]]),'owner'));
+  assert.throws(()=>readConfig(JSON.stringify([{repository:'owner/app',tasks:[{id:'dev',workflow:'x.yml',trigger:'change',inputs:{queue_id:'bad'}}]}]),'owner'));
+});
