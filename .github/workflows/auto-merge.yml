@@ -12,8 +12,11 @@
 # token (a fine-grained personal access token on the repo with Contents and Pull requests
 # read/write, and Actions read) as AUTO_MERGE_TOKEN. Without it the job does nothing but print a notice.
 #
-# Callers should use pull_request_target rather than pull_request: it runs the default branch's copy of
-# the caller, so a PR can't change its own exclusions. This workflow never checks out PR code.
+# Only workflow_run and pull_request_target calls ever turn auto-merge on; both run the default
+# branch's copy of the caller, so a PR can't loosen its own exclusions. A pull_request call runs the
+# PR's own copy, so it can only turn auto-merge off (a new push, a hold label, a draft); turning it on
+# waits for CI's next pass. Public repos block pull_request_target by default since 2 December 2026
+# (the run fails at startup), so callers there use pull_request. This workflow never checks out PR code.
 #
 # Call it from a repo with:
 #
@@ -22,8 +25,8 @@
 #     workflow_run:
 #       workflows: [CI]
 #       types: [completed]
-#     pull_request_target:   # the base branch's copy runs, so a PR can't loosen its own rules
-#       types: [synchronize, labeled, unlabeled, ready_for_review, converted_to_draft]
+#     pull_request:          # only turns it off (new push, hold label, draft); see above
+#       types: [synchronize, labeled, converted_to_draft]
 #   permissions:
 #     contents: read
 #   jobs:
@@ -86,6 +89,7 @@ jobs:
       - name: Turn auto-merge on or off
         env:
           GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+          EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -206,6 +210,9 @@ jobs:
               fi
             elif [ "$armed" = true ]; then
               echo "#$n already has auto-merge on."
+            elif [ "$EVENT" = pull_request ]; then
+              # This run uses the PR's own copy of the caller, so it may only turn auto-merge off.
+              echo "#$n left alone: auto-merge goes on after CI's next pass."
             else
               gh pr merge "$n" --repo "$REPO" --auto "--$METHOD" --match-head-commit "$sha"
               echo "Auto-merge ($METHOD) on for #$n at ${sha:0:7}."
