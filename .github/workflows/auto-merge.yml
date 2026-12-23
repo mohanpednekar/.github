@@ -15,20 +15,20 @@
 # Only workflow_run and pull_request_target calls ever turn auto-merge on; both run the default
 # branch's copy of the caller, so a PR can't loosen its own exclusions. A pull_request call runs the
 # PR's own copy, so it can only turn auto-merge off (a new push, a hold label, a draft). To turn it on
-# after a PR is marked ready or loses its hold label, list the caller itself under workflow_run: when
-# its pull_request run ends, the default branch's copy looks again. Public repos block
-# pull_request_target by default since 2 December 2026 (the run fails at startup), so callers there use
-# pull_request. This workflow never checks out PR code.
+# after a PR is marked ready or loses its hold label, add a tiny workflow that runs on those events and
+# does nothing, and list it under workflow_run: when it ends, the default branch's copy looks again.
+# Public repos block pull_request_target by default since 2 December 2026 (the run fails at startup),
+# so callers there use pull_request. This workflow never checks out PR code.
 #
 # Call it from a repo with:
 #
 #   name: Auto-merge
 #   on:
 #     workflow_run:          # main's copy: the only calls that turn auto-merge on
-#       workflows: [CI, Auto-merge]   # Auto-merge too, so a ready or unheld PR gets another look
+#       workflows: [CI, PR ready]   # PR ready (below) gives a ready or unheld PR another look
 #       types: [completed]
 #     pull_request:          # the PR's copy: only turns it off; see above
-#       types: [synchronize, labeled, unlabeled, ready_for_review, converted_to_draft]
+#       types: [synchronize, labeled, converted_to_draft]
 #   permissions:
 #     contents: read
 #   jobs:
@@ -39,6 +39,20 @@
 #         merge-method: squash          # merge | squash | rebase
 #       secrets:
 #         AUTO_MERGE_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+#
+# and the "PR ready" workflow beside it:
+#
+#   name: PR ready
+#   on:
+#     pull_request:
+#       types: [ready_for_review, unlabeled]
+#   permissions: {}
+#   jobs:
+#     noted:
+#       runs-on: ubuntu-latest
+#       steps:
+#         - run: echo "Auto-merge takes another look at this PR."
+
 name: auto-merge
 
 on:
