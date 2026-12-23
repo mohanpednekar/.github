@@ -6,7 +6,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # Results are sorted newest first by GitHub's workflow-run list. Only successful
 # completed runs can have a usable receipt. A success with no receipt may have skipped upload.
-runs="$(gh api "repos/$repo/actions/workflows/$WORKFLOW/runs?status=success&per_page=100" --jq '.workflow_runs[] | [.id,.head_sha] | @tsv')"
+runs="$(gh api "repos/$repo/actions/workflows/$WORKFLOW/runs?status=success&branch=main&event=workflow_dispatch&per_page=100" | jq -r --arg repo "$repo" '.workflow_runs[] | select(.head_branch=="main" and .event=="workflow_dispatch" and .head_repository.full_name==$repo and (.display_title|startswith("macq:"))) | [.id,.head_sha] | @tsv')"
 while IFS=$'\t' read -r id sha; do
   [[ -n "$id" ]] || continue
   [[ "$id" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ ]] || exit 1

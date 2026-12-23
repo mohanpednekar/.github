@@ -16,7 +16,7 @@ function verify({wrong=false,missing=false,ambiguous=false}={}) {
     '#!/usr/bin/env bash',
     'set -euo pipefail',
     'case "$*" in',
-    '*workflows/dev.yml/runs*) printf "5\\t%s\\n4\\t%s\\n" "'+sha+'" "'+sha+'";;',
+    '*workflows/dev.yml/runs*) cat <<\'RUNS\'', JSON.stringify({workflow_runs:[5,4].map(id=>({id,head_sha:sha,head_branch:'main',event:'workflow_dispatch',head_repository:{full_name:repo},display_title:'macq:test'}))}), 'RUNS',';;',
     '*runs/5/artifacts*) echo 0;;',
     '*runs/4/artifacts*) echo '+(missing?0:ambiguous?2:1)+';;',
     '"run download 4 "*) cat > "${@: -1}/dev-receipt.json" <<\'JSON\'',

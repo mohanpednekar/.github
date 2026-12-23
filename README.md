@@ -74,10 +74,8 @@ Dispatch ambiguity or missing authorization fails closed. Nothing cancels active
 queue, with a Linux prerequisite using `actions/mac-admission`. Inputs must contain
 `queue_id` and `expected_sha`, and the child must set
 `run-name: macq:${{ inputs.queue_id }}`. The guard checks the exact repo, workflow, run ID,
-request ID and commit against the durable grant before any Mac job is requested.
-Do not directly re-run Mac jobs in the Actions UI; request work through the controller;
-GitHub's re-run-failed-jobs mechanism can retain old successful prerequisites. The
-controller alone handles its own bounded infrastructure retries. Owners can
+request ID, exact attempt and commit against the durable grant before any Mac job is requested.
+All Mac-facing jobs compare the admission output against the current workflow attempt, so a partial UI rerun cannot reuse an old successful prerequisite. Only the controller retries a GitHub-annotated unacquired runner, with a fresh admission in the same run. Do not directly rerun old Mac jobs. Owners can
 always override their repository workflows, so this is a scheduler, not a security
 boundary against repository administrators.
 
@@ -95,7 +93,7 @@ unregistered Mac path remains:
   public queue or put signing/API credentials in the state.
 - `MAC_QUEUE_ENABLED=true` only after the above are verified. Start with a normal
   manual poll, then the five-minute poll continues. Manual requests specify a registered
-  repository and task ID; never infer release/submit credentials or actions from a request.
+  repository and task ID. A task explicitly registered with allowVersion:true accepts an explicit YY.M.D candidate version, never automatic submission. Never infer release/submit credentials or actions from a request.
 
 Daily validation uses `actions/pin-dev-receipt` with the Dev workflow filename;
 it selects a successful distribution receipt, validates the source SHA, run ID and

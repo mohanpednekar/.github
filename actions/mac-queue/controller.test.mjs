@@ -59,7 +59,7 @@ test('lost dispatch response is recovered by exact unique run name, no duplicate
 test('dropped Mac retries exact same run, never checks pending, waits for attempt change',async()=>{
   const f=fixture();await f.step();
   f.run={status:'completed',conclusion:'cancelled',run_attempt:1,updated_at:new Date(now-180000).toISOString()};
-  f.jobs=[{labels:['macos-26'],conclusion:'cancelled',steps:[]}];
+  f.jobs=[{labels:['macos-26'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true}];
   f.calls.length=0;
   assert.equal((await f.step()).status,'retry-requested');
   assert.equal(f.stored.active.retryAttempt,2);
@@ -70,7 +70,7 @@ test('dropped Mac retries exact same run, never checks pending, waits for attemp
   assert.equal(f.state.active.retryAttempt,undefined);
 });
 test('real failure or exhausted attempts finish instead of retry',async()=>{
-  const jobs=[{labels:['macos-26'],conclusion:'cancelled',steps:[]},{conclusion:'failure'}];
+  const jobs=[{labels:['macos-26'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true},{conclusion:'failure'}];
   assert.equal(canRetry({run_attempt:1,conclusion:'failure'},jobs),false);
   assert.equal(canRetry({run_attempt:8,conclusion:'cancelled'},[jobs[0]]),false);
   const f=fixture();await f.step();
@@ -103,4 +103,11 @@ test('stale dispatch before any Mac does not consume daily slot',async()=>{
   f.run={status:'completed',head_sha:'new',conclusion:'failure',run_attempt:1};
   assert.equal((await f.step()).conclusion,'stale-before-admission');
   assert.equal(f.state.completed[key],undefined);
+});
+
+test('ordinary unassigned Mac cancellation does not retry without acquisition annotation',()=>{
+  assert.equal(canRetry({run_attempt:1,conclusion:'cancelled'},[{labels:['macos-26'],conclusion:'cancelled',steps:[]}]),false);
+});
+test('candidate version is permitted only on explicitly configured manual task',async()=>{
+  const f=fixture(); await assert.rejects(f.step({manual:{id:'1',repository:'owner/alpha',task:'screenshots',version:'26.12.24',at:now}}));
 });

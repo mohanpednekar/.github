@@ -2,13 +2,13 @@ import { tick, readConfig, emptyState } from './controller.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
-  REQUEST_REPO: requestRepo, REQUEST_TASK: requestTask, GITHUB_RUN_ID: runId }=process.env;
+  REQUEST_REPO: requestRepo, REQUEST_TASK: requestTask, REQUEST_VERSION: requestVersion, GITHUB_RUN_ID: runId }=process.env;
 if (!stateToken || !runnerToken) throw new Error('Queue credentials are missing; nothing will be admitted.');
 const owner=repository.split('/')[0];
 const projects=readConfig(raw,owner);
 const base='https://api.github.com';
 async function request(token,path,{method='GET',body,allow404=false}={}) {
-  const r=await fetch(base+path,{method,headers:{Authorization:'Bearer '+token,
+  const r=await fetch(base+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),
     Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',
     'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),
     signal:AbortSignal.timeout(30000)});
@@ -28,10 +28,18 @@ const api={
     const jobs=[];
     for(let page=1;;page++) {
       const data=await remote(runPath(repo,id)+'/jobs?filter=latest&per_page=100&page='+page);
-      jobs.push(...data.jobs); if(data.jobs.length<100) return jobs;
+      jobs.push(...data.jobs); if(data.jobs.length<100) break;
     }
+    for(const j of jobs) if(j.conclusion==='cancelled' && !j.runner_name && !(j.steps||[]).length && (j.labels||[]).some(l=>/macos|xcode/i.test(l))) {
+      // Public check-run annotations provide evidence of infrastructure failure;
+      // an ordinary user cancellation is not permission to restart.
+      try { const notes=await request(null,'/repos/'+repo+'/check-runs/'+j.id+'/annotations?per_page=100');
+        j.runnerDropConfirmed=notes.some(n=>/was not acquired by Runner/i.test(n.message??''));
+      } catch { j.runnerDropConfirmed=false; }
+    }
+    return jobs;
   },
-  retry: (repo,id)=>remote(runPath(repo,id)+'/rerun-failed-jobs',{method:'POST'}),
+  retry: (repo,id)=>remote(runPath(repo,id)+'/rerun',{method:'POST'}),
   dispatch: async(repo,file,ref,inputs)=>{
     const r=await remote(wf(repo,file)+'/dispatches',{method:'POST',body:{ref,inputs}});
     return r?.workflow_run_id ?? null;
@@ -80,7 +88,7 @@ async function load() {
   return state;
 }
 const state=await load();
-const manual=requestRepo||requestTask?{id:runId,repository:requestRepo,task:requestTask,at:Date.now()}:null;
+const manual=requestRepo||requestTask||requestVersion?{id:runId,repository:requestRepo,task:requestTask,version:requestVersion||'',at:Date.now()}:null;
 // A terminal outcome is durably recorded before the next admission is considered.
 let result=await tick({state,projects,api,save,manual});
 console.log(JSON.stringify(result));
