@@ -96,6 +96,10 @@ on:
         description: The only branch that ships
         type: string
         default: main
+      admitted-attempt:
+        description: Exact central admission attempt (required with pinned-sha)
+        type: string
+        default: ''
       pinned-sha:
         description: Exact centrally admitted workflow_dispatch commit; no supersession after admission
         type: string
@@ -207,7 +211,7 @@ jobs:
 
   upload:
     needs: plan
-    if: needs.plan.outputs.upload == 'true'
+    if: needs.plan.outputs.upload == 'true' && (inputs.pinned-sha == '' || inputs.admitted-attempt == format('{0}', github.run_attempt))
     runs-on: ${{ inputs.runner }}
     # Archive, up to checks-timeout-minutes for the post-merge checks, then export and upload.
     timeout-minutes: 120
@@ -405,7 +409,7 @@ jobs:
 
   distribute:
     needs: [plan, upload]
-    if: needs.upload.result == 'success' && needs.upload.outputs.uploaded == 'true'
+    if: needs.upload.result == 'success' && needs.upload.outputs.uploaded == 'true' && (inputs.pinned-sha == '' || inputs.admitted-attempt == format('{0}', github.run_attempt))
     runs-on: ubuntu-latest
     # The action gives up at wait-minutes; this is only a backstop.
     timeout-minutes: 120
