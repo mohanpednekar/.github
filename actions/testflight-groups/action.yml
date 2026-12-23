@@ -4,7 +4,7 @@ description: >-
   review or touches an external group. Pass ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 as step env.
 inputs:
   command:
-    description: "distribute (wait for a build, then add it to the dev group) or promote-nightly (newest dev build into the nightly group)"
+    description: "distribute (wait for a build, then add it to the dev group) or promote-exact (tested version and build into Nightly); legacy promote-nightly"
     required: true
   bundle-id:
     description: App bundle identifier
@@ -16,10 +16,10 @@ inputs:
     description: Internal TestFlight group for promote-nightly (automatic distribution must be off)
     default: ''
   version:
-    description: "distribute: marketing version (x.y.z)"
+    description: "distribute/promote-exact: marketing version (x.y.z)"
     default: ''
   build:
-    description: "distribute: build number"
+    description: "distribute/promote-exact: build number"
     default: ''
   wait-minutes:
     description: "distribute: minutes from the start of this step for Apple to process the build and the group to list it"
@@ -46,6 +46,8 @@ runs:
           distribute)
             export TESTFLIGHT_WAIT_DEADLINE=$(( $(date +%s) * 1000 + WAIT_MINUTES * 60 * 1000 ))
             node "$SCRIPT" distribute "$VERSION" "$BUILD" ;;
+          promote-exact)
+            node "$SCRIPT" promote-exact "$VERSION" "$BUILD" ;;
           promote-nightly)
             node "$SCRIPT" promote-nightly ;;
           *)

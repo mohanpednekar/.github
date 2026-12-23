@@ -1,0 +1,91 @@
+import { tick, readConfig, emptyState } from './controller.mjs';
+
+const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
+  GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
+  REQUEST_REPO: requestRepo, REQUEST_TASK: requestTask, GITHUB_RUN_ID: runId }=process.env;
+if (!stateToken || !runnerToken) throw new Error('Queue credentials are missing; nothing will be admitted.');
+const owner=repository.split('/')[0];
+const projects=readConfig(raw,owner);
+const base='https://api.github.com';
+async function request(token,path,{method='GET',body,allow404=false}={}) {
+  const r=await fetch(base+path,{method,headers:{Authorization:'Bearer '+token,
+    Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',
+    'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),
+    signal:AbortSignal.timeout(30000)});
+  if (r.status===404 && allow404) return null;
+  if (!r.ok) throw new Error(method+' '+path+' returned '+r.status);
+  const result=await r.text();
+  return result?JSON.parse(result):null;
+}
+const remote=(path,opts)=>request(runnerToken,path,opts);
+const own=(path,opts)=>request(stateToken,path,opts);
+const wf=(repo,file)=>'/repos/'+repo+'/actions/workflows/'+encodeURIComponent(file);
+const runPath=(repo,id)=>'/repos/'+repo+'/actions/runs/'+id;
+const api={
+  head: async(repo,branch)=>(await remote('/repos/'+repo+'/commits/'+encodeURIComponent(branch))).sha,
+  run: (repo,id)=>remote(runPath(repo,id)),
+  jobs: async(repo,id)=>{
+    const jobs=[];
+    for(let page=1;;page++) {
+      const data=await remote(runPath(repo,id)+'/jobs?filter=latest&per_page=100&page='+page);
+      jobs.push(...data.jobs); if(data.jobs.length<100) return jobs;
+    }
+  },
+  retry: (repo,id)=>remote(runPath(repo,id)+'/rerun-failed-jobs',{method:'POST'}),
+  dispatch: async(repo,file,ref,inputs)=>{
+    const r=await remote(wf(repo,file)+'/dispatches',{method:'POST',body:{ref,inputs}});
+    return r?.workflow_run_id ?? null;
+  },
+  find: async(repo,file,id)=>{
+    const data=await remote(wf(repo,file)+'/runs?event=workflow_dispatch&per_page=100');
+    return data.workflow_runs.filter(r=>r.display_title==='macq:'+id);
+  },
+  hasActive: async(repo,files)=>{
+    const metadata=await remote('/repos/'+repo);
+    if(metadata.private!==false) throw new Error('Public queue cannot register a private repository');
+    // Use explicit non-completed statuses instead of assuming the newest page
+    // includes an older suspended/queued run.
+    for (const file of files) for (const status of ['queued','in_progress','waiting','pending','requested']) {
+      const data=await remote(wf(repo,file)+'/runs?status='+status+'&per_page=1');
+      if (data.total_count>0) return true;
+    }
+    return false;
+  }
+};
+
+const branch='mac-queue-state';
+const refPath='/repos/'+repository+'/git/ref/heads/'+branch;
+const filePath='/repos/'+repository+'/contents/mac-queue-state.json';
+let blob;
+async function save(state) {
+  const content=Buffer.from(JSON.stringify(state,null,2)+'\n').toString('base64');
+  const data=await own(filePath,{method:'PUT',body:{branch,message:'Update macOS queue state [skip ci]',content,...(blob?{sha:blob}:{})}});
+  blob=data.content.sha;
+}
+async function load() {
+  const ref=await own(refPath,{allow404:true});
+  if (!ref) {
+    // Publish the initial state branch atomically: if interrupted before create-ref,
+    // there is no branch and no admitted child; the next poll may safely bootstrap.
+    const state=emptyState();
+    const commit=await own('/repos/'+repository+'/git/commits/'+initialCommit);
+    const tree=await own('/repos/'+repository+'/git/trees',{method:'POST',body:{base_tree:commit.tree.sha,tree:[{path:'mac-queue-state.json',mode:'100644',type:'blob',content:JSON.stringify(state,null,2)+'\n'}]}});
+    const created=await own('/repos/'+repository+'/git/commits',{method:'POST',body:{message:'Initialize macOS queue state [skip ci]',tree:tree.sha,parents:[initialCommit]}});
+    await own('/repos/'+repository+'/git/refs',{method:'POST',body:{ref:'refs/heads/'+branch,sha:created.sha}});
+  }
+  const data=await own(filePath+'?ref='+branch);
+  blob=data.sha; 
+  const state=JSON.parse(Buffer.from(data.content,'base64').toString('utf8'));
+  if (!state.completed || !Array.isArray(state.manual) || !Object.hasOwn(state,'active')) throw new Error('Queue state invalid; refusing to admit any job.');
+  return state;
+}
+const state=await load();
+const manual=requestRepo||requestTask?{id:runId,repository:requestRepo,task:requestTask,at:Date.now()}:null;
+// A terminal outcome is durably recorded before the next admission is considered.
+let result=await tick({state,projects,api,save,manual});
+console.log(JSON.stringify(result));
+if(result.status==='finished') {
+  result=await tick({state,projects,api,save});
+  console.log(JSON.stringify(result));
+}
+if(result.status.endsWith('uncertain')) throw new Error('Admission state is uncertain; fail closed. Inspect the recorded request before attempting recovery.');

@@ -1,0 +1,29 @@
+name: Pin the newest confirmed Dev build
+description: Finds the newest successful upload with a valid internal Dev receipt and exposes its exact source/version/build. Never selects a skipped upload.
+inputs:
+  workflow:
+    description: Dev upload workflow filename
+    required: true
+outputs:
+  sha:
+    description: Exact source commit, empty when no confirmed receipt exists
+    value: ${{ steps.pin.outputs.sha }}
+  version:
+    description: Marketing version
+    value: ${{ steps.pin.outputs.version }}
+  build:
+    description: Build number
+    value: ${{ steps.pin.outputs.build }}
+  run-id:
+    description: Dev upload run ID
+    value: ${{ steps.pin.outputs.run-id }}
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WORKFLOW: ${{ inputs.workflow }}
+        SCRIPT: ${{ github.action_path }}/pin.sh
+      run: bash "$SCRIPT"

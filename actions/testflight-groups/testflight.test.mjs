@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateKeyPairSync, verify } from 'node:crypto';
-import { groupMatches, newestValid, newestAny, client, distribute } from './testflight.mjs';
+import { groupMatches, newestValid, newestAny, client, distribute, promoteExact } from './testflight.mjs';
 
 const build = (id, state, uploadedDate, expired = false) => ({ id, attributes: { version: id, processingState: state, uploadedDate, expired } });
 
@@ -81,4 +81,36 @@ test('automatic Dev group waits for Apple membership without manual POST', async
     assert.equal(reads, 2);
     assert.ok(calls.every(method => method === 'GET'));
   } finally { globalThis.setTimeout = original; }
+});
+
+function exactFixture({missing=false,expired=false,automatic=false}={}) {
+  const writes=[], old=build('9','VALID','2026-12-21T00:00:00Z',expired), newer=build('10','VALID','2026-12-22T00:00:00Z');
+  let nightly=[];
+  const asc=async(path,{method='GET',body}={})=>{
+    if(path.startsWith('/v1/apps?')) return [{id:'app'}];
+    if(path.includes('/betaGroups?')) return [
+      {id:'dev',attributes:{name:'Example Dev',isInternalGroup:true}},
+      {id:'night',attributes:{name:'Example Nightly',isInternalGroup:true,hasAccessToAllBuilds:automatic}}];
+    if(path.startsWith('/v1/builds?')) {
+      assert.match(path,/filter\[version\]=9&filter\[preReleaseVersion.version\]=0\.1\.0/);return [old];
+    }
+    if(path.startsWith('/v1/betaGroups/dev/builds')) return missing?[newer]:[old,newer];
+    if(path.startsWith('/v1/betaGroups/night/builds')) return nightly;
+    if(method==='POST') {writes.push(body.data[0].id);nightly=[old];return []}
+    throw Error(path);
+  };
+  return {asc,writes,env:{BUNDLE_ID:'b',TESTFLIGHT_DEV_GROUP:'Example Dev',TESTFLIGHT_NIGHTLY_GROUP:'Example Nightly'}};
+}
+test('exact promotion never picks newer Dev, is idempotent and verifies membership',async()=>{
+  const f=exactFixture();
+  await promoteExact(f.asc,f.env,'0.1.0','9');
+  await promoteExact(f.asc,f.env,'0.1.0','9');
+  assert.deepEqual(f.writes,['9']);
+});
+test('exact promotion refuses expired, missing Dev membership, or auto-distribution',async()=>{
+  for(const opts of [{missing:true},{expired:true},{automatic:true}]) {
+    const f=exactFixture(opts);
+    await assert.rejects(promoteExact(f.asc,f.env,'0.1.0','9'));
+    assert.deepEqual(f.writes,[]);
+  }
 });

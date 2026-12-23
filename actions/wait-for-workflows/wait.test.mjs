@@ -142,3 +142,15 @@ test('a missing run waits out the discovery grace before the fallback applies', 
   assert.equal(evaluate([], ['Mobile build'], { ...o, now: T0 + 60_000 }).state, 'wait');
   assert.equal(evaluate([], ['Mobile build'], { ...o, now: T0 + 3 * 60_000 }).state, 'pass');
 });
+
+test('a pinned chain continues exact checks after main moves; no skipped or earlier result can pass', async () => {
+  let now = T0;
+  const env = { WORKFLOWS: 'CI', SHA, BRANCH: 'main', ON_SUPERSEDED: 'continue-exact', TIMEOUT_MINUTES: '1' };
+  const tools = { clock: () => now, sleep: async ms => { now += ms; }, log() {} };
+  const r = await main(env, { ...tools, gh: fakeGitHub({ heads: ['b'.repeat(40)], workflows, commitRuns: [[run('CI','queued',null)],[run('CI','completed','success')]] }) });
+  assert.equal(r.state,'pass');
+  assert.equal(evaluate([run('CI','completed','skipped')],['CI'],opts(T0,{exact:true})).state,'fail');
+  now=T0;
+  const missing=await main(env,{...tools,gh:fakeGitHub({heads:['b'.repeat(40)],workflows,commitRuns:[[]],branchRuns:{1:[run('CI','completed','success',{head_sha:'b'.repeat(40)})]}})});
+  assert.equal(missing.state,'timeout');
+});

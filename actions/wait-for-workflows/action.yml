@@ -26,7 +26,7 @@ inputs:
     description: Minutes after the commit's first run that a missing workflow run may still appear, before it counts as skipped
     default: '2'
   on-superseded:
-    description: "fail (default) or skip: what to do when the branch moves past the commit. With skip the step passes with result=superseded, so guard the publish step with result == 'pass'"
+    description: "fail (default), skip, or continue-exact: an admitted chain continues waiting for successful runs on its exact commit, never an earlier/skipped run. With skip, guard publish with result == 'pass'"
     default: fail
   failure-grace-minutes:
     description: Minutes a failed run may still be re-run (for example by a runner-retry workflow) before it counts as failed
