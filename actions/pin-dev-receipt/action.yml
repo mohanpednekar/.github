@@ -4,6 +4,10 @@ inputs:
   workflow:
     description: Dev upload workflow filename
     required: true
+  validation-workflow:
+    description: Optional daily validation workflow; skip a build with a matching successful promotion receipt
+    required: false
+    default: ''
 outputs:
   sha:
     description: Exact source commit, empty when no confirmed receipt exists
@@ -25,5 +29,6 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         WORKFLOW: ${{ inputs.workflow }}
+        VALIDATION_WORKFLOW: ${{ inputs.validation-workflow }}
         SCRIPT: ${{ github.action_path }}/pin.sh
       run: bash "$SCRIPT"

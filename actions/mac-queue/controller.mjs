@@ -5,12 +5,14 @@ import { randomUUID } from 'node:crypto';
 const terminal = r => r.status === 'completed';
 const mac = j => (j.labels || []).some(l => /macos|xcode/i.test(l));
 const dropped = j => mac(j) && j.conclusion === 'cancelled' &&
-  !j.runner_name && !(j.steps || []).length;
+  !j.runner_name && !(j.steps || []).length && j.runnerDropConfirmed===true;
 const realFailure = j => ['failure', 'timed_out', 'startup_failure'].includes(j.conclusion)
   || (j.conclusion === 'cancelled' && !dropped(j));
 export function canRetry(run, jobs) {
   return run.run_attempt < 8 && run.conclusion !== 'success' &&
-    jobs.some(dropped) && !jobs.some(realFailure);
+    jobs.some(dropped) && !jobs.some(realFailure) &&
+    // A full retry must not repeat any Mac job that already ran. In particular, never repeat an archive or successful native validation.
+    jobs.every(j=>!mac(j)||dropped(j)||j.conclusion==='skipped');
 }
 export function readConfig(raw, owner) {
   const value = JSON.parse(raw);
@@ -45,6 +47,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     const project = projects.find(p => p.repository === manual.repository);
     const task = project?.tasks.find(t => t.id === manual.task && t.trigger === 'manual');
     if (!task) throw new Error('Not a registered manual task');
+    if (task.allowVersion ? !/^[0-9]{2}\.[1-9][0-9]?\.[1-9][0-9]?$/.test(manual.version??'') : Boolean(manual.version)) throw new Error('Manual version is required for the registered candidate only');
     if (!state.manual.some(r => r.id === manual.id) && !state.completed['manual:'+manual.id] && state.active?.key !== 'manual:'+manual.id) {
       state.manual.push(manual);
       await save(state);
@@ -62,7 +65,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     const run=await api.run(a.repository,a.runId);
     if (a.retryAttempt && run.run_attempt < a.retryAttempt)
       return {status:'retry-uncertain',runId:a.runId};
-    if (a.retryAttempt) { delete a.retryAttempt; await save(state); }
+    if (a.retryAttempt) { a.runAttempt=a.retryAttempt; delete a.retryAttempt; await save(state); }
     if (!terminal(run)) return {status:'active',runId:a.runId};
     const jobs=await api.jobs(a.repository,a.runId);
     // A main-branch move between selection and dispatch is rejected by the Linux guard.
@@ -73,7 +76,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       await save(state);
       return {status:'finished',runId:a.runId,conclusion:'stale-before-admission'};
     }
-    if (canRetry(run,jobs)) {
+    if (run.run_attempt === (a.runAttempt??1) && canRetry(run,jobs)) {
       if (now-Date.parse(run.updated_at) < Math.min(run.run_attempt*120000,600000))
         return {status:'retry-backoff',runId:a.runId};
       // Persist before the request; a lost response must not cause duplicate reruns.
@@ -118,10 +121,10 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
   const next=candidates[0]; if (!next) return {status:'idle'};
   const {p,t,sha,key,slot}=next;
   const queueId=uuid();
-  state.active={repository:p.repository,workflow:t.workflow,queueId,key,slot,sha,...(next.manual?{manual:next.manual}:{})};
+  state.active={repository:p.repository,workflow:t.workflow,queueId,key,slot,sha,runAttempt:1,...(next.manual?{manual:next.manual}:{})};
   if (next.manual) state.manual=state.manual.filter(m=>m.id!==next.manual.id);
   await save(state);
-  const runId=await api.dispatch(p.repository,t.workflow,p.branch,{...t.inputs,queue_id:queueId,expected_sha:sha});
+  const runId=await api.dispatch(p.repository,t.workflow,p.branch,{...t.inputs,...(next.manual?.version?{ios_app_store_version:next.manual.version}:{}),queue_id:queueId,expected_sha:sha});
   if (runId) { state.active.runId=runId; await save(state); }
   return {status:runId?'dispatched':'dispatch-uncertain',runId,queueId,repository:p.repository,task:t.id};
 }

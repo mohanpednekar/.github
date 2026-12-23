@@ -13,6 +13,10 @@ on:
         description: Registered manual task ID
         required: false
         type: string
+      version:
+        description: YY.M.D version for an explicitly registered candidate task only
+        required: false
+        type: string
 permissions:
   contents: write # only the state branch, with the workflow's own token
 concurrency:
@@ -38,4 +42,5 @@ jobs:
           MAC_QUEUE_TARGETS: ${{ vars.MAC_QUEUE_TARGETS }}
           REQUEST_REPO: ${{ inputs.repository }}
           REQUEST_TASK: ${{ inputs.task }}
+          REQUEST_VERSION: ${{ inputs.version }}
         run: node actions/mac-queue/main.mjs

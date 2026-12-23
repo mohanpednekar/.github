@@ -7,15 +7,22 @@ inputs:
   expected-sha:
     description: Exact main commit selected for this workflow.
     required: true
+outputs:
+  attempt:
+    description: Exact workflow attempt granted by the queue
+    value: ${{ steps.grant.outputs.attempt }}
 runs:
   using: composite
   steps:
     - uses: actions/setup-node@v7
       with:
         node-version: 24
-    - shell: bash
+    - id: grant
+      shell: bash
       env:
         QUEUE_ID: ${{ inputs.queue-id }}
         EXPECTED_SHA: ${{ inputs.expected-sha }}
         GITHUB_TOKEN: ${{ github.token }}
-      run: node "${{ github.action_path }}/admission.mjs"
+      run: |
+        node "${{ github.action_path }}/admission.mjs"
+        echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
