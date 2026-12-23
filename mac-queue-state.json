@@ -10,6 +10,14 @@
     "runId": 51418722007
   },
   "completed": {},
-  "manual": [],
+  "manual": [
+    {
+      "id": "51418946468",
+      "repository": "mohanpednekar/logiverse",
+      "task": "screenshots",
+      "version": "",
+      "at": 1798054087029
+    }
+  ],
   "startedAt": 1798053121364
 }
