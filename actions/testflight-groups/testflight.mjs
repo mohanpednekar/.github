@@ -152,9 +152,10 @@ export async function promoteExact(asc, env, version, number) {
   if (dev.id === nightly.id || nightly.attributes.hasAccessToAllBuilds !== false) {
     throw new Error('Nightly must be a different internal group with automatic distribution off.');
   }
-  const builds = await asc(`/v1/builds?filter[app]=${app}&filter[version]=${number}&filter[preReleaseVersion.version]=${version}&limit=2`);
+  const builds = await asc(`/v1/builds?filter[app]=${app}&filter[preReleaseVersion.platform]=IOS&filter[version]=${number}&filter[preReleaseVersion.version]=${version}&limit=2`);
   if (builds.length !== 1 || builds[0].attributes.version !== number ||
-      builds[0].attributes.processingState !== 'VALID' || builds[0].attributes.expired !== false)
+      builds[0].attributes.processingState !== 'VALID' || builds[0].attributes.expired !== false ||
+      builds[0].attributes.buildAudienceType !== 'INTERNAL_ONLY')
     throw new Error(`The tested build ${version} (${number}) is not uniquely available and valid.`);
   const target=builds[0];
   if (!(await groupBuilds(asc, dev)).some(b => b.id === target.id))
