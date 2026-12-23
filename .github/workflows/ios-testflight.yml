@@ -171,6 +171,7 @@ jobs:
           VERSION_FILE: ${{ inputs.version-file }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           PINNED_SHA: ${{ inputs.pinned-sha }}
+          ADMITTED_ATTEMPT: ${{ inputs.admitted-attempt }}
           HAS_SECRETS: ${{ secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8 != '' && secrets.APPLE_TEAM_ID != '' }}
         run: |
           set -euo pipefail
@@ -188,7 +189,7 @@ jobs:
             exit 1
           fi
           if [ -n "$PINNED_SHA" ]; then
-            if [ "$EVENT" != workflow_dispatch ] || ! [[ "$PINNED_SHA" =~ ^[0-9a-f]{40}$ ]] || [ "$RUN_SHA" != "$PINNED_SHA" ]; then
+            if [ "$EVENT" != workflow_dispatch ] || ! [[ "$PINNED_SHA" =~ ^[0-9a-f]{40}$ ]] || [ "$RUN_SHA" != "$PINNED_SHA" ] || [ "$ADMITTED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
               echo "::error::Dispatched commit does not match admitted SHA"; exit 1
             fi
             head="$PINNED_SHA"
