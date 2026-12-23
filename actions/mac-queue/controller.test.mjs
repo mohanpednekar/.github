@@ -111,3 +111,10 @@ test('ordinary unassigned Mac cancellation does not retry without acquisition an
 test('candidate version is permitted only on explicitly configured manual task',async()=>{
   const f=fixture(); await assert.rejects(f.step({manual:{id:'1',repository:'owner/alpha',task:'screenshots',version:'26.12.24',at:now}}));
 });
+
+test('full retry never repeats a completed Mac step in the same chain',()=>{
+  assert.equal(canRetry({run_attempt:1,conclusion:'cancelled'},[
+    {labels:['macos-26'],conclusion:'success',runner_name:'Mac'},
+    {labels:['macos-26'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true},
+  ]),false);
+});

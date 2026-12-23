@@ -10,7 +10,9 @@ const realFailure = j => ['failure', 'timed_out', 'startup_failure'].includes(j.
   || (j.conclusion === 'cancelled' && !dropped(j));
 export function canRetry(run, jobs) {
   return run.run_attempt < 8 && run.conclusion !== 'success' &&
-    jobs.some(dropped) && !jobs.some(realFailure);
+    jobs.some(dropped) && !jobs.some(realFailure) &&
+    // A full retry must not repeat any Mac job that already ran. In particular, never repeat an archive or successful native validation.
+    jobs.every(j=>!mac(j)||dropped(j)||j.conclusion==='skipped');
 }
 export function readConfig(raw, owner) {
   const value = JSON.parse(raw);

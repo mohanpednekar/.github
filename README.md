@@ -75,7 +75,7 @@ queue, with a Linux prerequisite using `actions/mac-admission`. Inputs must cont
 `queue_id` and `expected_sha`, and the child must set
 `run-name: macq:${{ inputs.queue_id }}`. The guard checks the exact repo, workflow, run ID,
 request ID, exact attempt and commit against the durable grant before any Mac job is requested.
-All Mac-facing jobs compare the admission output against the current workflow attempt, so a partial UI rerun cannot reuse an old successful prerequisite. Only the controller retries a GitHub-annotated unacquired runner, with a fresh admission in the same run. Do not directly rerun old Mac jobs. Owners can
+All Mac-facing jobs compare the admission output against the current workflow attempt, so a partial UI rerun cannot reuse an old successful prerequisite. Only the controller retries a GitHub-annotated unacquired runner, with a fresh admission in the same run, and only if no earlier Mac job actually ran. Do not directly rerun old Mac jobs. Owners can
 always override their repository workflows, so this is a scheduler, not a security
 boundary against repository administrators.
 
