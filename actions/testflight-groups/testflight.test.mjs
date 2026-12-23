@@ -83,8 +83,9 @@ test('automatic Dev group waits for Apple membership without manual POST', async
   } finally { globalThis.setTimeout = original; }
 });
 
-function exactFixture({missing=false,expired=false,automatic=false}={}) {
+function exactFixture({missing=false,expired=false,automatic=false,external=false}={}) {
   const writes=[], old=build('9','VALID','2026-12-21T00:00:00Z',expired), newer=build('10','VALID','2026-12-22T00:00:00Z');
+  old.attributes.buildAudienceType=external?'APP_STORE_ELIGIBLE':'INTERNAL_ONLY';
   let nightly=[];
   const asc=async(path,{method='GET',body}={})=>{
     if(path.startsWith('/v1/apps?')) return [{id:'app'}];
@@ -108,7 +109,7 @@ test('exact promotion never picks newer Dev, is idempotent and verifies membersh
   assert.deepEqual(f.writes,['9']);
 });
 test('exact promotion refuses expired, missing Dev membership, or auto-distribution',async()=>{
-  for(const opts of [{missing:true},{expired:true},{automatic:true}]) {
+  for(const opts of [{missing:true},{expired:true},{automatic:true},{external:true}]) {
     const f=exactFixture(opts);
     await assert.rejects(promoteExact(f.asc,f.env,'0.1.0','9'));
     assert.deepEqual(f.writes,[]);
