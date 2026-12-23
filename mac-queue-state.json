@@ -6,7 +6,7 @@
     "key": "manual:51418946468",
     "slot": "51418946468",
     "sha": "417d6ef04c76ce5c7c4f82df497f06d87cfe6fa0",
-    "runAttempt": 1,
+    "runAttempt": 2,
     "manual": {
       "id": "51418946468",
       "repository": "mohanpednekar/logiverse",
@@ -14,8 +14,7 @@
       "version": "",
       "at": 1798054087029
     },
-    "runId": 51439903361,
-    "retryAttempt": 2
+    "runId": 51439903361
   },
   "completed": {
     "mohanpednekar/logiverse:dev": {
