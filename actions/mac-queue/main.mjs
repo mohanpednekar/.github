@@ -14,8 +14,8 @@ async function request(token,path,{method='GET',body,allow404=false}={}) {
     signal:AbortSignal.timeout(30000)});
   if (r.status===404 && allow404) return null;
   if (!r.ok) throw new Error(method+' '+path+' returned '+r.status);
-  if (r.status===204) return null;
-  return await r.json();
+  const result=await r.text();
+  return result?JSON.parse(result):null;
 }
 const remote=(path,opts)=>request(runnerToken,path,opts);
 const own=(path,opts)=>request(stateToken,path,opts);
