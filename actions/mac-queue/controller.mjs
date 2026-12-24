@@ -110,18 +110,30 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       }
       const slot=t.trigger==='change'?sha:t.trigger==='daily'?String(day(now)):String(week(now));
       const last=state.completed[key];
+      // A daily validation that failed takes the next green build whenever it comes: once a
+      // build task of the same project has succeeded since the failure, the daily runs again
+      // on that newer build, the same day or later, ahead of other non-build work. Decided
+      // from recorded outcomes only, so any failed daily is covered, with no special cases.
+      const builds=p.tasks.filter(o=>o.trigger==='change');
+      const newerBuild=t.trigger==='daily' && last?.conclusion==='failure' &&
+        builds.some(o=>{const done=state.completed[idOf(p,o)];return done?.conclusion==='success' && done.at>last.at;});
       if (last?.slot===slot) {
         // A real failure is terminal for that SHA. A reviewed fix on a later
         // main SHA may re-attempt the same daily/weekly validation slot; don't
         // blindly repeat failed or successful runs. Older state lacks sha.
         if (t.trigger==='change'||last.conclusion!=='failure') continue;
-        const previous=last.sha || (last.runId ? (await api.run(p.repository,last.runId)).head_sha : null);
-        if (!previous || previous===sha) continue;
+        if (t.trigger==='daily' && builds.length) {
+          // It validates the newest uploaded build, so only a newer green build is worth a retry.
+          if (!newerBuild) continue;
+        } else {
+          const previous=last.sha || (last.runId ? (await api.run(p.repository,last.runId)).head_sha : null);
+          if (!previous || previous===sha) continue;
+        }
       }
       // A daily/weekly check cannot starve in a constant stream of Dev commits.
       const due=t.trigger==='daily'?day(now)*86400000:(week(now)*7-3)*86400000;
       const overdue=t.trigger!=='change' && now-Math.max(due,state.startedAt??now)>=12*3600000;
-      candidates.push({p,t,sha,key,slot,priority:overdue?1:t.trigger==='change'?2:3,age:last?.at||0});
+      candidates.push({p,t,sha,key,slot,priority:overdue?1:t.trigger==='change'?2:newerBuild?2.5:3,age:last?.at||0});
     }
   }
   candidates.sort((a,b)=>a.priority-b.priority||a.age-b.age||a.key.localeCompare(b.key));
