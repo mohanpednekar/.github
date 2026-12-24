@@ -1,0 +1,32 @@
+name: Verify signed internal CloudKit export
+description: Validate the local distribution IPA, exact phone entitlements and optional Watch isolation
+inputs:
+  export-path:
+    required: true
+    description: Directory containing exactly one exported distribution IPA
+  bundle-id:
+    required: true
+    description: Expected phone bundle identifier
+  team-id:
+    required: true
+    description: Expected signing team
+  container:
+    required: true
+    description: Exact isolated CloudKit container
+  verify-watch:
+    required: true
+    description: Whether to require and verify an isolated signed Watch companion
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PROOF_PATH: ${{ inputs.export-path }}
+        PROOF_BUNDLE: ${{ inputs.bundle-id }}
+        PROOF_TEAM: ${{ inputs.team-id }}
+        PROOF_CONTAINER: ${{ inputs.container }}
+        PROOF_WATCH: ${{ inputs.verify-watch }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/verify.py" --export-path "$PROOF_PATH" \
+          --bundle-id "$PROOF_BUNDLE" --team-id "$PROOF_TEAM" \
+          --container "$PROOF_CONTAINER" --verify-watch "$PROOF_WATCH"

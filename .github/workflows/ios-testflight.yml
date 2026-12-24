@@ -120,6 +120,10 @@ on:
         description: Extra xcodebuild build settings (KEY=VALUE, one per line) for internal-only archives alone, such as a flag that compiles in a dev mode; ignored when internal-only is false
         type: string
         default: ''
+      verify-internal-cloudkit-container:
+        description: Optional exact CloudKit container for a signed, local internal-only distribution export proof before the normal TestFlight upload
+        type: string
+        default: ''
       wait-minutes:
         description: Minutes for Apple to process the build and the dev group to list it
         type: number
@@ -370,13 +374,10 @@ jobs:
           fi
           echo "ship=true" >> "$GITHUB_OUTPUT"
 
-      - name: Export and upload to App Store Connect
+      - name: Prepare distribution export settings
         if: steps.newest.outputs.ship == 'true'
-        env:
-          BUILD_NUMBER: ${{ steps.number.outputs.build }}
-          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          set -o pipefail
+          set -euo pipefail
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -392,6 +393,42 @@ jobs:
           </dict>
           </plist>
           PLIST
+
+      # Optional proof for a new internal capability. The local export uses the exact
+      # archive and automatic distribution signing options; only the destination differs.
+      # Keep Xcode's original internal-only upload rather than uploading via an alternate
+      # tool that might lose the TestFlight Internal Only restriction.
+      - name: Export signed internal capability proof
+        if: steps.newest.outputs.ship == 'true' && inputs.internal-only && inputs.verify-internal-cloudkit-container != ''
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/ExportOptions.plist" "$RUNNER_TEMP/ProofExportOptions.plist"
+          /usr/libexec/PlistBuddy -c 'Set :destination export' "$RUNNER_TEMP/ProofExportOptions.plist"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ProofExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/proof-export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            | tail -n 60
+
+      - name: Verify signed internal CloudKit and Game Center entitlements
+        if: steps.newest.outputs.ship == 'true' && inputs.internal-only && inputs.verify-internal-cloudkit-container != ''
+        uses: mohanpednekar/.github/actions/verify-ios-cloudkit@main
+        with:
+          export-path: ${{ runner.temp }}/proof-export
+          bundle-id: ${{ inputs.bundle-id }}
+          team-id: ${{ secrets.APPLE_TEAM_ID }}
+          container: ${{ inputs.verify-internal-cloudkit-container }}
+          verify-watch: ${{ inputs.verify-watch-companion }}
+
+      - name: Export and upload to App Store Connect
+        if: steps.newest.outputs.ship == 'true'
+        env:
+          BUILD_NUMBER: ${{ steps.number.outputs.build }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -o pipefail
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
