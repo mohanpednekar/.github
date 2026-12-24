@@ -138,10 +138,12 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
 
 // Keep a bounded Linux coordinator alive while it owns or observes work; GitHub's
 // cron delivery is best-effort. Every iteration still uses the durable tick guard.
-// No Mac runner is reserved while this process sleeps. Exit promptly when idle
-// or ambiguous, and leave the active grant untouched if the time budget ends.
+// No Mac runner is reserved while this process sleeps. Exit promptly when ambiguous,
+// and leave the active grant untouched if the time budget ends. With watchIdle, an
+// idle queue keeps looking for new commits until the budget ends instead of exiting,
+// so a merge doesn't wait for a cron wake that GitHub may deliver hours late.
 export async function drain({step, manual=null, now=Date.now, pause=ms=>new Promise(r=>setTimeout(r,ms)),
-  budgetMs=25*60*1000, pollMs=60000, report=()=>{}, shouldYield=async()=>false}) {
+  budgetMs=25*60*1000, pollMs=60000, report=()=>{}, shouldYield=async()=>false, watchIdle=false}) {
   const expires=now()+budgetMs;
   let result;
   do {
@@ -156,10 +158,19 @@ export async function drain({step, manual=null, now=Date.now, pause=ms=>new Prom
     result=await step(manual);
     manual=null;
     report(result);
-    if (result.status==='idle'||result.status.endsWith('uncertain')) return result;
+    if (result.status.endsWith('uncertain')) return result;
+    if (result.status==='idle' && !watchIdle) return result;
     if (result.status==='finished') continue;
     const delay=Math.min(pollMs,expires-now());
     if (delay>0) await pause(delay);
   } while (now()<expires);
   return result;
+}
+
+// What a controller run does when its budget ends. GitHub's cron for this workflow can go
+// hours without firing, so a run that ended without ambiguity starts the next one itself
+// (one at a time: the workflow's concurrency group queues it), unless a dispatched run is
+// already waiting to take over. An uncertain result fails closed and starts nothing.
+export function shouldRelay(result, waiting) {
+  return !result.status.endsWith('uncertain') && result.status!=='yielded-to-manual' && !waiting;
 }
