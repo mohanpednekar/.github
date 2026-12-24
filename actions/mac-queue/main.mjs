@@ -33,7 +33,11 @@ const api={
     for(const j of jobs) if(j.conclusion==='cancelled' && !j.runner_name && !(j.steps||[]).length && (j.labels||[]).some(l=>/macos|xcode/i.test(l))) {
       // Public check-run annotations provide evidence of infrastructure failure;
       // an ordinary user cancellation is not permission to restart.
-      try { const notes=await request(null,'/repos/'+repo+'/check-runs/'+j.id+'/annotations?per_page=100');
+      // Read them with this workflow's own token (public data, 1,000 requests an hour): without
+      // one, GitHub allows 60 an hour per shared runner address, and a refused read counted the
+      // drop as a real failure, which ended Logiverse's retries on 2026-12-24.
+      try { const path='/repos/'+repo+'/check-runs/'+j.id+'/annotations?per_page=100';
+        const notes=await own(path).catch(()=>request(null,path));
         j.runnerDropConfirmed=notes.some(n=>/was not acquired by Runner/i.test(n.message??''));
       } catch { j.runnerDropConfirmed=false; }
     }
