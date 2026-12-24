@@ -212,3 +212,45 @@ test('a finished controller run relays to the next one only when nothing else wi
   assert.equal(shouldRelay({status:'retry-uncertain'},false),false);
   assert.equal(shouldRelay({status:'yielded-to-manual'},false),false);
 });
+
+test('a failed daily takes the next green build whenever it comes, after pending builds',async()=>{
+  const f=fixture(), project={...config[0],tasks:[config[0].tasks[0],config[0].tasks[1]]};
+  let clock=now; const step=()=>f.step({projects:[project],now:clock+=60000});
+  // The day's build has shipped; the daily validation then fails.
+  f.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now-60000,conclusion:'success'};
+  assert.equal((await step()).status,'dispatched');
+  assert.equal(f.state.active.key,'owner/alpha:nightly');
+  f.run={id:10,status:'completed',conclusion:'failure',run_attempt:1,head_sha:'a'};
+  await step();
+  // No newer green build yet: a main move alone doesn't repeat it (nor does an idle wait).
+  assert.equal((await step()).status,'idle');
+  // A new commit builds first; the failed daily waits for that build.
+  f.heads['owner/alpha']='b';
+  f.run={id:10,status:'in_progress',run_attempt:1};
+  assert.equal((await step()).status,'dispatched');
+  assert.equal(f.state.active.key,'owner/alpha:dev');
+  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:'b'};
+  await step();
+  // That green build goes to the daily at once, the same day.
+  f.run={id:10,status:'in_progress',run_attempt:1};
+  assert.equal((await step()).status,'dispatched');
+  assert.equal(f.state.active.key,'owner/alpha:nightly');
+  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:'b'};
+  await step();
+  // Once it has published, nothing more runs that day.
+  f.heads['owner/alpha']='c';
+  f.run={id:10,status:'in_progress',run_attempt:1};
+  assert.equal((await step()).status,'dispatched');
+  assert.equal(f.state.active.key,'owner/alpha:dev');
+  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:'c'};
+  await step();
+  assert.equal((await step()).status,'idle');
+});
+
+test('a daily that failed on an earlier day still waits for a green build, then goes first among non-builds',async()=>{
+  const f=fixture(), project={...config[0],tasks:[config[0].tasks[0],config[0].tasks[1],config[0].tasks[2]]}, args={projects:[project]};
+  f.state.completed['owner/alpha:nightly']={slot:String(Math.floor(now/86400000)-1),sha:'z',at:now-86400000,conclusion:'failure'};
+  f.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now-3600000,conclusion:'success'};
+  assert.equal((await f.step(args)).status,'dispatched');
+  assert.equal(f.state.active.key,'owner/alpha:nightly','ahead of the weekly review');
+});

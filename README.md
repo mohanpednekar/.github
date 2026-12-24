@@ -68,7 +68,7 @@ not a second layer of Mac runners. The controller records the active child workf
 in the public `mac-queue-state` branch and waits for that entire run to finish, including
 distribution. It does not look at the next commit while a child is active. A dropped,
 unassigned Mac job can retry on the same run (bounded); a real failure is terminal
-for that commit. A changed main commit may revalidate a failed daily/weekly slot;
+for that commit. A failed daily validation runs again as soon as a build task of the same project has succeeded since the failure (the next green build), the same day or later, ahead of other non-build work; a changed main commit may revalidate a failed weekly slot;
 successful slots are not repeated. The Linux coordinator polls a live chain every
 minute for up to 25 minutes per run, then leaves its durable grant intact for the
 next scheduled or manual wake. It yields to queued manual dispatches before
