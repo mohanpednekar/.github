@@ -1,4 +1,4 @@
-import { tick, readConfig, emptyState } from './controller.mjs';
+import { tick, readConfig, emptyState, drain } from './controller.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
@@ -90,10 +90,17 @@ async function load() {
 const state=await load();
 const manual=requestRepo||requestTask||requestVersion?{id:runId,repository:requestRepo,task:requestTask,version:requestVersion||'',at:Date.now()}:null;
 // A terminal outcome is durably recorded before the next admission is considered.
-let result=await tick({state,projects,api,save,manual});
-console.log(JSON.stringify(result));
-if(result.status==='finished') {
-  result=await tick({state,projects,api,save});
-  console.log(JSON.stringify(result));
+// A single bounded Linux process bridges cron delays without a second Mac runner.
+async function manualWaiting() {
+  // Workflow-level concurrency queues other runs before they can persist
+  // manual inputs. Don't starve those behind a long-running Linux poll.
+  for (const status of ['queued','pending','waiting','requested']) {
+    const pending=await own(wf(repository,'mac-queue.yml')+'/runs?event=workflow_dispatch&status='+status+'&per_page=1');
+    if (!Number.isSafeInteger(pending?.total_count)||pending.total_count<0) throw new Error('Could not verify waiting controller runs');
+    if (pending.total_count>0) return true;
+  }
+  return false;
 }
+const result=await drain({step: manual=>tick({state,projects,api,save,manual}),
+  manual, shouldYield: manualWaiting, report: status=>console.log(JSON.stringify(status))});
 if(result.status.endsWith('uncertain')) throw new Error('Admission state is uncertain; fail closed. Inspect the recorded request before attempting recovery.');

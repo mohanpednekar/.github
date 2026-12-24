@@ -85,7 +85,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       await api.retry(a.repository,a.runId);
       return {status:'retry-requested',runId:a.runId};
     }
-    state.completed[a.key]={slot:a.slot, at:now, runId:a.runId, conclusion:run.conclusion};
+    state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion};
     state.active=null;
     await save(state);
     // Report this exact outcome before looking at other work on the next tick.
@@ -110,7 +110,14 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       }
       const slot=t.trigger==='change'?sha:t.trigger==='daily'?String(day(now)):String(week(now));
       const last=state.completed[key];
-      if (last?.slot===slot) continue;
+      if (last?.slot===slot) {
+        // A real failure is terminal for that SHA. A reviewed fix on a later
+        // main SHA may re-attempt the same daily/weekly validation slot; don't
+        // blindly repeat failed or successful runs. Older state lacks sha.
+        if (t.trigger==='change'||last.conclusion!=='failure') continue;
+        const previous=last.sha || (last.runId ? (await api.run(p.repository,last.runId)).head_sha : null);
+        if (!previous || previous===sha) continue;
+      }
       // A daily/weekly check cannot starve in a constant stream of Dev commits.
       const due=t.trigger==='daily'?day(now)*86400000:(week(now)*7-3)*86400000;
       const overdue=t.trigger!=='change' && now-Math.max(due,state.startedAt??now)>=12*3600000;
@@ -127,4 +134,32 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
   const runId=await api.dispatch(p.repository,t.workflow,p.branch,{...t.inputs,...(next.manual?.version?{ios_app_store_version:next.manual.version}:{}),queue_id:queueId,expected_sha:sha});
   if (runId) { state.active.runId=runId; await save(state); }
   return {status:runId?'dispatched':'dispatch-uncertain',runId,queueId,repository:p.repository,task:t.id};
+}
+
+// Keep a bounded Linux coordinator alive while it owns or observes work; GitHub's
+// cron delivery is best-effort. Every iteration still uses the durable tick guard.
+// No Mac runner is reserved while this process sleeps. Exit promptly when idle
+// or ambiguous, and leave the active grant untouched if the time budget ends.
+export async function drain({step, manual=null, now=Date.now, pause=ms=>new Promise(r=>setTimeout(r,ms)),
+  budgetMs=25*60*1000, pollMs=60000, report=()=>{}, shouldYield=async()=>false}) {
+  const expires=now()+budgetMs;
+  let result;
+  do {
+    // A queued workflow_dispatch cannot register until it starts. Yield any
+    // automatic poll to it before the next admission or wait. An actual manual
+    // input must first durably register even when another manual is queued.
+    if (!manual && await shouldYield()) {
+      const yielded={status:'yielded-to-manual'};
+      report(yielded);
+      return yielded;
+    }
+    result=await step(manual);
+    manual=null;
+    report(result);
+    if (result.status==='idle'||result.status.endsWith('uncertain')) return result;
+    if (result.status==='finished') continue;
+    const delay=Math.min(pollMs,expires-now());
+    if (delay>0) await pause(delay);
+  } while (now()<expires);
+  return result;
 }

@@ -2,11 +2,11 @@ name: Shared macOS queue
 # Opt-in only after *all* old Mac entrypoints have been converted and drained.
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '3-58/5 * * * *'
   workflow_dispatch:
     inputs:
       repository:
-        description: Registered repository for a manual request (leave blank for one normal poll)
+        description: Registered repository for a manual request (leave blank to advance the normal queue)
         required: false
         type: string
       task:
@@ -19,6 +19,7 @@ on:
         type: string
 permissions:
   contents: write # only the state branch, with the workflow's own token
+  actions: read # detect waiting manual dispatches in this workflow, not write
 concurrency:
   group: shared-mac-queue
   queue: max
@@ -27,7 +28,7 @@ jobs:
   conduct:
     if: github.ref == 'refs/heads/main' && vars.MAC_QUEUE_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,7 +36,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Advance the current chain or admit exactly one new request
+      - name: Advance the serial queue (bounded Linux polling)
         env:
           GITHUB_TOKEN: ${{ github.token }}
           MAC_QUEUE_TOKEN: ${{ secrets.MAC_QUEUE_TOKEN }}
