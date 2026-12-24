@@ -16,6 +16,17 @@ and report exactly what remains blocked. Respect the requested scope and existin
 
 Small, obvious fixes (review nits, typos, import style) need no go-ahead.
 
+For discussions about internal-test-only product changes, wait one hour after the owner's last message
+on that discussion if no explicit go-ahead was given. If the discussion ended with no unresolved
+disagreement or material decision, treat the settled direction as authorization to implement and, when
+appropriate, merge after the ordinary review and checks. A new message on that topic resets the hour;
+explicit go-ahead permits immediate work. This applies only when the change will land solely in Internal
+TestFlight or another private development build, never production, public beta, a public site, store
+submission, external communications or purchase. Preserve any explicit merge hold, required owner
+review, security/permission gates, and requests needing a real decision. Record the discussion and
+implementation checkpoint in the corresponding issue/PR so either agent can resume without duplication.
+Finish current work before starting another; don't leave settled discussions hanging.
+
 ## Changes
 
 - Keep a change to what was asked. Unrelated cleanups go in their own PR.
