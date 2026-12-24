@@ -99,9 +99,11 @@ async function manualWaiting() {
   // Workflow-level concurrency queues other runs before they can persist
   // manual inputs. Don't starve those behind a long-running Linux poll.
   for (const status of ['queued','pending','waiting','requested']) {
-    const pending=await own(wf(repository,'mac-queue.yml')+'/runs?event=workflow_dispatch&status='+status+'&per_page=1');
-    if (!Number.isSafeInteger(pending?.total_count)||pending.total_count<0) throw new Error('Could not verify waiting controller runs');
-    if (pending.total_count>0) return true;
+    const pending=await own(wf(repository,'mac-queue.yml')+'/runs?event=workflow_dispatch&status='+status+'&per_page=20');
+    if (!Array.isArray(pending?.workflow_runs)) throw new Error('Could not verify waiting controller runs');
+    // GitHub can still list this run as queued just after it starts. Yielding to ourselves
+    // ended the relay chain on 2026-12-24 (13:40Z), so only another run counts.
+    if (pending.workflow_runs.some(r=>String(r.id)!==String(runId))) return true;
   }
   return false;
 }
