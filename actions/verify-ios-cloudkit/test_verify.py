@@ -30,6 +30,14 @@ class VerifyTests(unittest.TestCase):
         profile = {**self.phone(), ENVIRONMENT: ["Development", "Production"]}
         self.check(self.phone(), profile)
 
+    def test_profile_services_wildcard(self):
+        # App Store profiles list icloud-services as the string "*".
+        for value in ("*", ["*"], ["CloudKit", "CloudDocuments"]):
+            with self.subTest(value=value):
+                self.check(self.phone(), {**self.phone(), SERVICES: value})
+        with self.assertRaises(ValueError):
+            self.check({**self.phone(), SERVICES: "*"}, self.phone())
+
     def test_reject_signed_or_profile_mismatch(self):
         variants = [
             (APP_ID, "wrong"), (TEAM, "wrong"), ("get-task-allow", True),
