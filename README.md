@@ -72,8 +72,10 @@ for that commit. A changed main commit may revalidate a failed daily/weekly slot
 successful slots are not repeated. The Linux coordinator polls a live chain every
 minute for up to 25 minutes per run, then leaves its durable grant intact for the
 next scheduled or manual wake. It yields to queued manual dispatches before
-admitting more automatic work, and exits immediately when idle. GitHub can delay
-scheduled runs, so this avoids relying on one cron delivery per transition.
+admitting more automatic work. When idle it keeps checking for new commits until its
+budget ends. GitHub can delay scheduled runs by hours, so a run that ends without
+ambiguity dispatches the next controller run itself (queued by the concurrency group);
+the cron is only a backstop. An uncertain result starts nothing.
 Dispatch ambiguity or missing authorization fails closed. Nothing cancels active work.
 
 **Migrate before enabling:** make every Mac-bearing entrypoint dispatch-only from the

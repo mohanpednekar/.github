@@ -1,4 +1,4 @@
-import { tick, readConfig, emptyState, drain } from './controller.mjs';
+import { tick, readConfig, emptyState, drain, shouldRelay } from './controller.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
@@ -102,5 +102,10 @@ async function manualWaiting() {
   return false;
 }
 const result=await drain({step: manual=>tick({state,projects,api,save,manual}),
-  manual, shouldYield: manualWaiting, report: status=>console.log(JSON.stringify(status))});
+  manual, shouldYield: manualWaiting, watchIdle: true, report: status=>console.log(JSON.stringify(status))});
 if(result.status.endsWith('uncertain')) throw new Error('Admission state is uncertain; fail closed. Inspect the recorded request before attempting recovery.');
+// Hand over to the next controller run ourselves: cron alone has left the queue unattended for hours.
+if (shouldRelay(result, await manualWaiting())) {
+  await own(wf(repository,'mac-queue.yml')+'/dispatches',{method:'POST',body:{ref:'main'}});
+  console.log(JSON.stringify({status:'relayed'}));
+}

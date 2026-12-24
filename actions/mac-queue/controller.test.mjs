@@ -188,3 +188,27 @@ test('manual inputs persist once before yielding to another waiting manual; meta
   await assert.rejects(drain({shouldYield:async()=>{throw Error('metadata unavailable')},
     step:async()=>assert.fail('no admission on unknown queue')}),/metadata unavailable/);
 });
+
+test('an idle queue keeps watching for new commits until its budget ends when asked', async()=>{
+  const {drain}=await import('./controller.mjs');
+  let clock=0, calls=0;
+  const results=['idle','idle','dispatched','active'];
+  const result=await drain({now:()=>clock,budgetMs:240_000,watchIdle:true,pause:async n=>{clock+=n},
+    step:async()=>{calls++;return {status:results.shift()??'active'}}});
+  assert.equal(result.status,'active');assert.equal(calls,4);assert.equal(clock,240000);
+  const quick=await drain({step:async()=>({status:'idle'}),pause:async()=>assert.fail('idle exits without watchIdle')});
+  assert.equal(quick.status,'idle');
+  const unsure=await drain({watchIdle:true,step:async()=>({status:'dispatch-uncertain'}),pause:async()=>assert.fail('ambiguous never waits')});
+  assert.equal(unsure.status,'dispatch-uncertain');
+});
+
+test('a finished controller run relays to the next one only when nothing else will', async()=>{
+  const {shouldRelay}=await import('./controller.mjs');
+  for (const status of ['idle','active','finished','dispatched','retry-backoff','retry-requested']) {
+    assert.equal(shouldRelay({status},false),true,status);
+    assert.equal(shouldRelay({status},true),false,status+' with a dispatched run waiting');
+  }
+  assert.equal(shouldRelay({status:'dispatch-uncertain'},false),false);
+  assert.equal(shouldRelay({status:'retry-uncertain'},false),false);
+  assert.equal(shouldRelay({status:'yielded-to-manual'},false),false);
+});
