@@ -19,6 +19,7 @@ on:
         type: string
 permissions:
   contents: write # only the state branch, with the workflow's own token
+  actions: read # detect waiting manual dispatches in this workflow, not write
 concurrency:
   group: shared-mac-queue
   queue: max

@@ -168,3 +168,23 @@ test('time budget exits without cancelling or resubmitting; ambiguity stops imme
   const refused=await drain({step:async()=>({status:'dispatch-uncertain'}),pause:async()=>assert.fail('ambiguous cannot wait or admit')});
   assert.equal(refused.status,'dispatch-uncertain');
 });
+
+test('waiting manual work yields even before automatic admission, or at a terminal boundary',async()=>{
+  const {drain}=await import('./controller.mjs');
+  const first=await drain({shouldYield:async()=>true,step:async()=>assert.fail('automatic request must yield before admission')});
+  assert.equal(first.status,'yielded-to-manual');
+  let called=0, checks=0;
+  const result=await drain({shouldYield:async()=>++checks>1,step:async()=>{called++;return {status:'finished'}}});
+  assert.equal(result.status,'yielded-to-manual');assert.equal(called,1);
+});
+
+test('manual inputs persist once before yielding to another waiting manual; metadata failure stops',async()=>{
+  const {drain}=await import('./controller.mjs');
+  const seen=[];let clock=0;
+  const result=await drain({manual:{id:'manual-1'},now:()=>clock,
+    pause:async n=>{clock+=n},shouldYield:async()=>true,
+    step:async manual=>{seen.push(manual);return {status:'active'}}});
+  assert.deepEqual(seen,[{id:'manual-1'}]);assert.equal(result.status,'yielded-to-manual');
+  await assert.rejects(drain({shouldYield:async()=>{throw Error('metadata unavailable')},
+    step:async()=>assert.fail('no admission on unknown queue')}),/metadata unavailable/);
+});

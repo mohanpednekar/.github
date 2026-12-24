@@ -71,7 +71,8 @@ unassigned Mac job can retry on the same run (bounded); a real failure is termin
 for that commit. A changed main commit may revalidate a failed daily/weekly slot;
 successful slots are not repeated. The Linux coordinator polls a live chain every
 minute for up to 25 minutes per run, then leaves its durable grant intact for the
-next scheduled or manual wake. It exits immediately when idle. GitHub can delay
+next scheduled or manual wake. It yields to queued manual dispatches before
+admitting more automatic work, and exits immediately when idle. GitHub can delay
 scheduled runs, so this avoids relying on one cron delivery per transition.
 Dispatch ambiguity or missing authorization fails closed. Nothing cancels active work.
 

@@ -141,10 +141,18 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
 // No Mac runner is reserved while this process sleeps. Exit promptly when idle
 // or ambiguous, and leave the active grant untouched if the time budget ends.
 export async function drain({step, manual=null, now=Date.now, pause=ms=>new Promise(r=>setTimeout(r,ms)),
-  budgetMs=25*60*1000, pollMs=60000, report=()=>{}}) {
+  budgetMs=25*60*1000, pollMs=60000, report=()=>{}, shouldYield=async()=>false}) {
   const expires=now()+budgetMs;
   let result;
   do {
+    // A queued workflow_dispatch cannot register until it starts. Yield any
+    // automatic poll to it before the next admission or wait. An actual manual
+    // input must first durably register even when another manual is queued.
+    if (!manual && await shouldYield()) {
+      const yielded={status:'yielded-to-manual'};
+      report(yielded);
+      return yielded;
+    }
     result=await step(manual);
     manual=null;
     report(result);
