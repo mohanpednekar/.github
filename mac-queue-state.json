@@ -1,14 +1,5 @@
 {
-  "active": {
-    "repository": "mohanpednekar/tens",
-    "workflow": "native-validation.yml",
-    "queueId": "346f5e0f-af2c-406f-bc10-aff11b8d4561",
-    "key": "mohanpednekar/tens:nightly",
-    "slot": "20811",
-    "sha": "4191aa64f8b6103282a494de0a50a60401ab150d",
-    "runAttempt": 1,
-    "runId": 51501581938
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "18bd240a8e8b8d816d7994ff9179181fd9883c46",
@@ -38,6 +29,12 @@
       "slot": "2973",
       "at": 1798083266095,
       "runId": 51498850827,
+      "conclusion": "success"
+    },
+    "mohanpednekar/tens:nightly": {
+      "slot": "20811",
+      "at": 1798086500893,
+      "runId": 51501581938,
       "conclusion": "success"
     }
   },
