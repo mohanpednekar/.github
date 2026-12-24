@@ -56,6 +56,14 @@
       "conclusion": "success"
     }
   },
-  "manual": [],
+  "manual": [
+    {
+      "id": "51626896270",
+      "repository": "mohanpednekar/logiverse",
+      "task": "screenshots",
+      "version": "",
+      "at": 1798130475502
+    }
+  ],
   "startedAt": 1798053121364
 }
