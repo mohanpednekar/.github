@@ -274,3 +274,22 @@ test('builds go ahead of manual requests and checks less than a day late',async(
     assert.equal(f.state.active.key,'manual:7','then the manual request');
   }
 });
+
+test('a run that never got a Mac after every retry goes back in line instead of closing its slot',async()=>{
+  const f=fixture();await f.step();
+  const key=f.state.active.key;
+  f.run={id:10,status:'completed',conclusion:'cancelled',run_attempt:8,updated_at:new Date(now-3600000).toISOString()};
+  f.jobs=[{labels:['ubuntu-latest'],conclusion:'success',runner_name:'Linux'},{labels:['macos-26'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true}];
+  const done=await f.step();
+  assert.equal(done.conclusion,'no-mac');
+  assert.equal(f.state.completed[key],undefined);
+  assert.equal(f.state.active,null);
+  f.run={id:10,status:'in_progress',run_attempt:1};
+  assert.equal((await f.step()).status,'dispatched');
+  assert.equal(f.state.active.key,key,'the same build is admitted again with a fresh run');
+  // A Mac job that really ran and failed still closes the slot.
+  f.run={id:10,status:'completed',conclusion:'failure',run_attempt:8};
+  f.jobs=[{labels:['macos-26'],conclusion:'failure',runner_name:'Mac'}];
+  assert.equal((await f.step()).conclusion,'failure');
+  assert.equal(f.state.completed[key].conclusion,'failure');
+});
