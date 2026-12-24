@@ -1,14 +1,5 @@
 {
-  "active": {
-    "repository": "mohanpednekar/tens",
-    "workflow": "swift-review.yml",
-    "queueId": "2095e2ce-6a54-4de5-a17f-cb6cc6e1350a",
-    "key": "mohanpednekar/tens:swift",
-    "slot": "2973",
-    "sha": "22ed76b8a43eb3654f124e5484bab91332634cc1",
-    "runAttempt": 1,
-    "runId": 51539095152
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "731e98d36e3d7209cf387fe5f0239dae3e3698ff",
@@ -45,6 +36,12 @@
       "at": 1798086500893,
       "runId": 51501581938,
       "conclusion": "success"
+    },
+    "mohanpednekar/tens:swift": {
+      "slot": "2973",
+      "at": 1798103844180,
+      "runId": 51539095152,
+      "conclusion": "failure"
     }
   },
   "manual": [],
