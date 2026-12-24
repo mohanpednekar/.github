@@ -104,7 +104,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       const key=idOf(p,t);
       if (t.trigger==='manual') {
         for (const m of state.manual.filter(m=>m.repository===p.repository && m.task===t.id)) {
-          candidates.push({p,t,sha,key:'manual:'+m.id,slot:m.id,manual:m,priority:0,age:m.at});
+          candidates.push({p,t,sha,key:'manual:'+m.id,slot:m.id,manual:m,priority:1.2,age:m.at});
         }
         continue;
       }
@@ -130,10 +130,15 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
           if (!previous || previous===sha) continue;
         }
       }
-      // A daily/weekly check cannot starve in a constant stream of Dev commits.
+      // Builds go first: nothing else on the Mac may hold back a TestFlight build (Mohan,
+      // 2026-12-23: "No amount of parallel work should eternally hold back testflight").
+      // Then manual requests, overdue checks, a failed daily's retry, and on-time checks.
+      // A daily/weekly check still cannot starve in a constant stream of commits: once a
+      // full day late it goes ahead of builds, once.
       const due=t.trigger==='daily'?day(now)*86400000:(week(now)*7-3)*86400000;
-      const overdue=t.trigger!=='change' && now-Math.max(due,state.startedAt??now)>=12*3600000;
-      candidates.push({p,t,sha,key,slot,priority:overdue?1:t.trigger==='change'?2:newerBuild?2.5:3,age:last?.at||0});
+      const late=t.trigger==='change'?0:now-Math.max(due,state.startedAt??now);
+      const priority=t.trigger==='change'?1:late>=24*3600000?0:late>=12*3600000?1.5:newerBuild?2:3;
+      candidates.push({p,t,sha,key,slot,priority,age:last?.at||0});
     }
   }
   candidates.sort((a,b)=>a.priority-b.priority||a.age-b.age||a.key.localeCompare(b.key));

@@ -81,13 +81,16 @@ test('real failure or exhausted attempts finish instead of retry',async()=>{
 });
 test('overdue daily cannot starve; manual request recorded but not dispatched while active',async()=>{
   const f=fixture();
-  await f.step({now:now+16*3600000});
+  await f.step({now:now+26*3600000});
   assert.notEqual(f.state.active.key,'owner/alpha:dev');
   const manual={id:'100',repository:'owner/beta',task:'screenshots',at:now};
   assert.equal((await f.step({manual})).status,'active');
   assert.equal(f.state.manual.length,1);
   await f.step({manual});assert.equal(f.state.manual.length,1);
   f.run={status:'completed',conclusion:'success',run_attempt:1};
+  // Waiting builds go before the manual request.
+  await f.step();await f.step();assert.equal(f.state.active.key,'owner/alpha:dev');
+  await f.step();await f.step();assert.equal(f.state.active.key,'owner/beta:dev');
   await f.step();await f.step();assert.equal(f.state.active.key,'manual:100');
   await f.step({manual});assert.equal(f.state.manual.length,0);
 });
@@ -98,7 +101,7 @@ test('config prevents unregistered owners, duplicate tasks and dispatch injectio
 });
 
 test('stale dispatch before any Mac does not consume daily slot',async()=>{
-  const f=fixture(); await f.step({now:now+16*3600000});
+  const f=fixture(); await f.step({now:now+26*3600000});
   const key=f.state.active.key;assert.notEqual(key,'owner/alpha:dev');
   f.run={status:'completed',head_sha:'new',conclusion:'failure',run_attempt:1};
   assert.equal((await f.step()).conclusion,'stale-before-admission');
@@ -253,4 +256,21 @@ test('a daily that failed on an earlier day still waits for a green build, then 
   f.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now-3600000,conclusion:'success'};
   assert.equal((await f.step(args)).status,'dispatched');
   assert.equal(f.state.active.key,'owner/alpha:nightly','ahead of the weekly review');
+});
+
+test('builds go ahead of manual requests and checks less than a day late',async()=>{
+  for (const late of [0, 16*3600000]) {
+    const f=fixture();
+    f.state.manual.push({id:'7',repository:'owner/beta',task:'screenshots',at:now});
+    await f.step({now:now+late});
+    assert.equal(f.state.active.key,'owner/alpha:dev',`a build first at ${late/3600000}h`);
+    f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:'a'};
+    await f.step({now:now+late});
+    await f.step({now:now+late});
+    assert.equal(f.state.active.key,'owner/beta:dev','every waiting build before other work');
+    f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:'b'};
+    await f.step({now:now+late});
+    await f.step({now:now+late});
+    assert.equal(f.state.active.key,'manual:7','then the manual request');
+  }
 });
