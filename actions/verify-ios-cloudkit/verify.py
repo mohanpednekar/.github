@@ -46,8 +46,11 @@ def check_phone(signed, profile, bundle, team, container):
     require(signed.get(CONTAINERS) == [container] and profile.get(CONTAINERS) == [container],
             "exact isolated container missing or unexpected container authorized")
     require(signed.get(SERVICES) == ["CloudKit"], "signed services are not CloudKit-only")
+    # Apple's App Store profiles grant iCloud services as the wildcard string "*" (whatever the
+    # App ID enables); the signed app above must still claim exactly CloudKit.
     permitted_services = profile.get(SERVICES)
-    require(isinstance(permitted_services, list) and "CloudKit" in permitted_services,
+    require(permitted_services == "*" or (isinstance(permitted_services, list) and
+            ("CloudKit" in permitted_services or "*" in permitted_services)),
             "profile does not authorize CloudKit")
     require(signed.get(ENVIRONMENT) == "Production", "signed environment is not Production")
     allowed = profile.get(ENVIRONMENT)
