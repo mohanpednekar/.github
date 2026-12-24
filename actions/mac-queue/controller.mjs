@@ -8,6 +8,9 @@ const dropped = j => mac(j) && j.conclusion === 'cancelled' &&
   !j.runner_name && !(j.steps || []).length && j.runnerDropConfirmed===true;
 const realFailure = j => ['failure', 'timed_out', 'startup_failure'].includes(j.conclusion)
   || (j.conclusion === 'cancelled' && !dropped(j));
+// Every Mac job was dropped by GitHub for want of a Mac (or skipped), and nothing really failed.
+export const onlyMissedMac = jobs => jobs.some(dropped) && !jobs.some(realFailure) &&
+  jobs.every(j=>!mac(j)||dropped(j)||j.conclusion==='skipped');
 export function canRetry(run, jobs) {
   return run.run_attempt < 8 && run.conclusion !== 'success' &&
     jobs.some(dropped) && !jobs.some(realFailure) &&
@@ -88,8 +91,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     // A run that used up its retries only because GitHub never found a Mac didn't test or build
     // anything: it doesn't close the slot. The item goes back in line for a fresh run, so a long
     // Mac shortage can't leave the newest build unbuilt until the next commit.
-    if (run.conclusion !== 'success' && jobs.some(dropped) && !jobs.some(realFailure) &&
-        jobs.every(j=>!mac(j)||dropped(j)||j.conclusion==='skipped')) {
+    if (run.conclusion !== 'success' && onlyMissedMac(jobs)) {
       if (a.manual) state.manual.unshift(a.manual);
       state.active=null;
       await save(state);
@@ -131,8 +133,15 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
         // A real failure is terminal for that SHA. A reviewed fix on a later
         // main SHA may re-attempt the same daily/weekly validation slot; don't
         // blindly repeat failed or successful runs. Older state lacks sha.
-        if (t.trigger==='change'||last.conclusion!=='failure') continue;
-        if (t.trigger==='daily' && builds.length) {
+        if (last.conclusion!=='failure') continue;
+        if (t.trigger==='change') {
+          // A build recorded as failed may only have missed a Mac (older controllers and refused
+          // annotation reads recorded those as failures). Look once: if nothing on a Mac ran and
+          // failed, it goes back in line for a fresh run; a real failure stays final.
+          if (last.checked || !last.runId) continue;
+          const jobs=await api.jobs(p.repository,last.runId);
+          if (!onlyMissedMac(jobs)) { last.checked=true; await save(state); continue; }
+        } else if (t.trigger==='daily' && builds.length) {
           // It validates the newest uploaded build, so only a newer green build is worth a retry.
           if (!newerBuild) continue;
         } else {

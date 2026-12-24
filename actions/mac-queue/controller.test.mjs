@@ -293,3 +293,16 @@ test('a run that never got a Mac after every retry goes back in line instead of 
   assert.equal((await f.step()).conclusion,'failure');
   assert.equal(f.state.completed[key].conclusion,'failure');
 });
+
+test('a build recorded as failed that only missed a Mac is built again; a real failure is not',async()=>{
+  const f=fixture(), args={projects:[{...config[0],tasks:[config[0].tasks[0]]}]};
+  f.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now-60000,runId:9,conclusion:'failure'};
+  f.jobs=[{labels:['ubuntu-latest'],conclusion:'success',runner_name:'Linux'},{labels:['macos-26'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true}];
+  assert.equal((await f.step(args)).status,'dispatched');
+  assert.equal(f.state.active.key,'owner/alpha:dev');
+  const g=fixture();
+  g.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now-60000,runId:9,conclusion:'failure'};
+  g.jobs=[{labels:['macos-26'],conclusion:'failure',runner_name:'Mac'}];
+  assert.equal((await g.step(args)).status,'idle');
+  assert.equal(g.state.completed['owner/alpha:dev'].checked,true,'looked at once, then final');
+});
