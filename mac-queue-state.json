@@ -1,14 +1,5 @@
 {
-  "active": {
-    "repository": "mohanpednekar/logiverse",
-    "workflow": "swift-review.yml",
-    "queueId": "8e420803-9501-4419-b395-621a808a75cb",
-    "key": "mohanpednekar/logiverse:swift",
-    "slot": "2973",
-    "sha": "18bd240a8e8b8d816d7994ff9179181fd9883c46",
-    "runAttempt": 1,
-    "runId": 51498850827
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "18bd240a8e8b8d816d7994ff9179181fd9883c46",
@@ -33,6 +24,12 @@
       "at": 1798079476856,
       "runId": 51485370386,
       "conclusion": "failure"
+    },
+    "mohanpednekar/logiverse:swift": {
+      "slot": "2973",
+      "at": 1798083266095,
+      "runId": 51498850827,
+      "conclusion": "success"
     }
   },
   "manual": [],
