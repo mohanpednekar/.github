@@ -118,3 +118,53 @@ test('full retry never repeats a completed Mac step in the same chain',()=>{
     {labels:['macos-26'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true},
   ]),false);
 });
+
+test('failed daily/weekly slot retries only a new main SHA, including legacy state',async()=>{
+  const f=fixture();
+  const project={...config[0],tasks:[config[0].tasks[2]]};
+  const args={projects:[project]};
+  await f.step(args);
+  const old=f.state.active;
+  f.run={id:10,status:'completed',conclusion:'failure',run_attempt:1,head_sha:old.sha};
+  await f.step(args);
+  assert.equal(f.state.completed[old.key].sha,'a');
+  assert.equal((await f.step(args)).status,'idle');
+  delete f.state.completed[old.key].sha; // state written by the prior controller
+  assert.equal((await f.step(args)).status,'idle');
+  f.heads['owner/alpha']='fixed';
+  assert.equal((await f.step(args)).status,'dispatched');
+  assert.equal(f.state.active.sha,'fixed');
+  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:'fixed'};
+  await f.step(args); f.heads['owner/alpha']='another';
+  assert.equal((await f.step(args)).status,'idle');
+});
+
+test('operator cancellation never auto-revalidates the same weekly slot',async()=>{
+  const f=fixture(), args={projects:[{...config[0],tasks:[config[0].tasks[2]]}]};
+  await f.step(args);
+  f.run={id:10,status:'completed',conclusion:'cancelled',run_attempt:1,head_sha:'a'};
+  await f.step(args); f.heads['owner/alpha']='next';
+  assert.equal((await f.step(args)).status,'idle');
+});
+
+test('bounded coordinator advances terminal chain immediately and only records manual request once',async()=>{
+  const {drain}=await import('./controller.mjs');
+  let clock=0;const seen=[],sleeps=[];
+  const results=['dispatched','active','finished','dispatched','finished','idle'];
+  const result=await drain({manual:{id:'100'},now:()=>clock,pause:async n=>{sleeps.push(n);clock+=n;},
+    step:async manual=>{seen.push(manual);return {status:results.shift()}}});
+  assert.equal(result.status,'idle');
+  assert.deepEqual(seen,[{id:'100'},null,null,null,null,null]);
+  assert.deepEqual(sleeps,[60000,60000,60000]);
+});
+
+test('time budget exits without cancelling or resubmitting; ambiguity stops immediately',async()=>{
+  const {drain}=await import('./controller.mjs');
+  let clock=0,calls=0;
+  const result=await drain({now:()=>clock,budgetMs:90_000,pause:async n=>{clock+=n;},
+    step:async()=>{calls++;return {status:'active'}}});
+  assert.equal(result.status,'active');assert.equal(calls,2);
+  assert.equal(clock,90000);
+  const refused=await drain({step:async()=>({status:'dispatch-uncertain'}),pause:async()=>assert.fail('ambiguous cannot wait or admit')});
+  assert.equal(refused.status,'dispatch-uncertain');
+});

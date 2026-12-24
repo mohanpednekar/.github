@@ -67,7 +67,12 @@ The Linux-only `.github/workflows/mac-queue.yml` is a single durable admission c
 not a second layer of Mac runners. The controller records the active child workflow run
 in the public `mac-queue-state` branch and waits for that entire run to finish, including
 distribution. It does not look at the next commit while a child is active. A dropped,
-unassigned Mac job can retry on the same run (bounded); a real failure is terminal.
+unassigned Mac job can retry on the same run (bounded); a real failure is terminal
+for that commit. A changed main commit may revalidate a failed daily/weekly slot;
+successful slots are not repeated. The Linux coordinator polls a live chain every
+minute for up to 25 minutes per run, then leaves its durable grant intact for the
+next scheduled or manual wake. It exits immediately when idle. GitHub can delay
+scheduled runs, so this avoids relying on one cron delivery per transition.
 Dispatch ambiguity or missing authorization fails closed. Nothing cancels active work.
 
 **Migrate before enabling:** make every Mac-bearing entrypoint dispatch-only from the
