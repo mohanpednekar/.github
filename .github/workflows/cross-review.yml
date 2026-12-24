@@ -500,7 +500,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ needs.plan.outputs.pr }}
-          PLAN_HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
+          PLAN_HEAD_SHA: ${{ needs.plan.outputs.head_sha || github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PLAN_RESULT: ${{ needs.plan.result }}
           SKIP: ${{ needs.plan.outputs.skip }}
@@ -555,21 +555,26 @@ jobs:
 
           # Codex's own summary comment carries a state line for the commit it last reviewed.
           JQ_DEFS='def codex: . != null and .__typename == "Bot" and (.login == $bot or .login == ($bot + "[bot]"));
-                   def edited_by_other: (.editor != null and (.editor | codex | not))
-                                        or ([.userContentEdits.nodes[]?.editor | select(. != null) | select(codex | not)] | length > 0);'
-          summaries=$(nodes comments 'author { __typename login } editor { __typename login } userContentEdits(last: 50) { nodes { editor { __typename login } } } body' | jq -c --arg bot "$BOT" "$JQ_DEFS"'
+                   def edited_by_other: .editor != null and (.editor | codex | not);'
+          # `editor` is whoever edited the comment last. Codex rewrites its whole summary on each edit, so
+          # an earlier edit by someone else no longer matters once Codex has edited it again.
+          # The two newest edit times mark this review round: the round started at the older of them.
+          summaries=$(nodes comments 'author { __typename login } editor { __typename login } createdAt
+                                      a: userContentEdits(first: 10) { nodes { editedAt } }
+                                      b: userContentEdits(last: 10) { nodes { editedAt } } body' | jq -c --arg bot "$BOT" "$JQ_DEFS"'
             select(.author | codex) | select(.body | startswith("<!-- codex-pull-request-review-summary -->"))')
           if [ -z "$summaries" ]; then
             status pending "Waiting for Codex to review this PR. It starts when the PR is ready for review; comment @codex review if it doesn't."
             exit 0
           fi
           summary=$(tail -n1 <<<"$summaries")
-          if jq -e --arg bot "$BOT" "$JQ_DEFS"'edited_by_other' <<<"$summary" >/dev/null; then
+          summary_edited=$(jq -r --arg bot "$BOT" "$JQ_DEFS"'edited_by_other' <<<"$summary")
+          if [ "$summary_edited" = true ]; then
             status failure "Someone other than Codex edited Codex's review summary. Comment @codex review for a fresh one."
             exit 1
           fi
           state=$(jq -c '.body | gsub("&#123;"; "{") | gsub("&#125;"; "}") | gsub("&quot;|&#34;"; "\"") | gsub("&amp;"; "&")
-                         | (capture("^<!-- codex-pull-request-review-summary -->\\n<!-- codex-review-state:v1 (?<s>\\{[^\n]*\\}) -->").s // empty)
+                         | (capture("^<!-- codex-pull-request-review-summary -->\\r?\\n<!-- codex-review-state:v1 (?<s>\\{[^\n]*\\}) -->").s // empty)
                          | (fromjson? // empty) | .code_review // empty' <<<"$summary")
           if [ -z "$state" ]; then
             status pending "Can't read Codex's review state from its summary comment. Comment @codex review, or check the comment's format."
@@ -577,7 +582,10 @@ jobs:
           fi
           reviewed=$(jq -r '.commit_sha // ""' <<<"$state")
           st=$(jq -r '.status // ""' <<<"$state")
-          any=$(jq -r '.has_any_findings // false' <<<"$state")
+          # Anything but a plain false counts as findings, so an odd value waits rather than passes.
+          any=$(jq -r 'if .has_any_findings == false or .has_any_findings == null then "false" else "true" end' <<<"$state")
+          since=$(jq -r '[(.a.nodes + .b.nodes)[]?.editedAt] | unique | sort | reverse | .[1] // empty' <<<"$summary")
+          if [ -z "$since" ]; then since=$(jq -r '.createdAt' <<<"$summary"); fi
           short=${HEAD_SHA:0:7}
           if [ ${#reviewed} -lt 7 ] || [ "${HEAD_SHA#"$reviewed"}" = "$HEAD_SHA" ]; then
             status pending "Waiting for Codex to review commit $short. Comment @codex review if it doesn't start."; exit 0
@@ -592,33 +600,38 @@ jobs:
 
           # Blocking: every unresolved thread Codex started, unless its badge says P2 or P3. A Codex thread
           # whose first comment someone else edited blocks too, resolved or not. When Codex reports findings,
-          # its review of this exact commit must exist before the threads are counted: Codex may mark the
-          # summary done a moment before it posts that review, and posting it starts no re-check.
-          has_review() {
-            nodes reviews 'author { __typename login } commit { oid }' \
-              | jq -s -r --arg bot "$BOT" --arg sha "$HEAD_SHA" "$JQ_DEFS"'[.[] | select(.author | codex) | select(.commit.oid == $sha)] | length'
+          # this round's threads (from a Codex review of this exact commit, posted since the round started)
+          # must exist before anything is decided: Codex may mark the summary done a moment before it posts
+          # them, posting them starts no re-check, and an older review of the same commit doesn't count.
+          tally() {
+            nodes reviewThreads 'isResolved comments(first: 1) { nodes {
+                                   author { __typename login } editor { __typename login } body
+                                   pullRequestReview { author { __typename login } submittedAt commit { oid } } } }' \
+              | jq -s -r --arg bot "$BOT" --arg sha "$HEAD_SHA" --arg since "$since" "$JQ_DEFS"'
+                  [ .[] | (.comments.nodes[0] // empty) as $c | select($c.author | codex)
+                    | ($c.pullRequestReview // {}) as $r
+                    | (if ($r.author | codex) and $r.commit.oid == $sha and ($r.submittedAt // "") >= $since
+                       then "new" else "old" end) as $round
+                    | if ($c | edited_by_other) then "edited"
+                      elif .isResolved then "resolved-" + $round
+                      elif ($c.body | test("^\\*\\*<sub><sub>!\\[P[23] Badge\\]")) then "minor-" + $round
+                      else "blocking-" + $round end ]
+                  | def n(p): map(select(startswith(p))) | length;
+                    "\(n("blocking")) \(n("minor")) \(n("edited")) \(map(select(endswith("-new"))) | length)"'
           }
-          if [ "$any" = true ]; then
-            tries=0; seen=$(has_review)
-            while [ "$seen" -eq 0 ] && [ $tries -lt 4 ]; do sleep 20; tries=$((tries + 1)); seen=$(has_review); done
-            if [ "$seen" -eq 0 ]; then
-              status pending "Codex reported findings on $short that aren't posted yet. Comment @codex review if this stays."
-              exit 0
-            fi
-          fi
-
-          tally=$(nodes reviewThreads 'isResolved comments(first: 1) { nodes { author { __typename login } editor { __typename login } userContentEdits(last: 50) { nodes { editor { __typename login } } } body } }' \
-            | jq -s -r --arg bot "$BOT" "$JQ_DEFS"'
-                [ .[] | (.comments.nodes[0] // empty) as $c | select($c.author | codex)
-                  | if ($c | edited_by_other) then "edited"
-                    elif .isResolved then "resolved"
-                    elif ($c.body | test("^\\*\\*<sub><sub>!\\[P[23] Badge\\]")) then "minor"
-                    else "blocking" end ]
-                | "\(map(select(. == "blocking")) | length) \(map(select(. == "minor")) | length) \(map(select(. == "edited")) | length)"')
-          if ! [[ $tally =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]]; then
+          tally=$(tally)
+          tries=0
+          while [ "$any" = true ] && [[ $tally =~ \ 0$ ]] && [ $tries -lt 4 ]; do
+            sleep 20; tries=$((tries + 1)); tally=$(tally)
+          done
+          if ! [[ $tally =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]]; then
             echo "::error::Unexpected thread tally: $tally"; exit 1
           fi
-          read -r blocking minor edited <<<"$tally"
+          read -r blocking minor edited fresh <<<"$tally"
+          if [ "$any" = true ] && [ "$fresh" -eq 0 ]; then
+            status pending "Codex reported findings on $short that aren't posted as review threads yet. Comment @codex review if this stays."
+            exit 0
+          fi
 
           if [ "$edited" -gt 0 ]; then
             status failure "Someone other than Codex edited $edited of Codex's review comment(s). Delete them and comment @codex review."
