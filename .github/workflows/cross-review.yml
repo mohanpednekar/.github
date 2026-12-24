@@ -629,11 +629,12 @@ jobs:
           }
           tally=$(tally)
           # Right after Codex finishes a round with open findings, its new threads may not be posted
-          # yet, and posting them starts no re-check, so wait for them. Later runs (a maintainer's
-          # comment after resolving threads) trust the threads as they are.
-          tries=0
-          while [ "$unres" = true ] && [ "$recent" = true ] && [[ $tally =~ \ 0$ ]] && [ $tries -lt 4 ]; do
-            sleep 20; tries=$((tries + 1)); tally=$(tally)
+          # yet, and posting them starts no re-check, so wait for this round's threads until five minutes
+          # after Codex's last edit. Later runs (a maintainer's comment after resolving threads) trust the
+          # threads as they are; so does a run that only starts more than five minutes after that edit.
+          deadline=$(( $(date -u -d "$latest" +%s) + 300 ))
+          while [ "$unres" = true ] && [ "$recent" = true ] && [[ $tally =~ \ 0$ ]] && [ "$(date -u +%s)" -lt "$deadline" ]; do
+            sleep 20; tally=$(tally)
           done
           if ! [[ $tally =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]]; then
             echo "::error::Unexpected thread tally: $tally"; exit 1
@@ -648,7 +649,7 @@ jobs:
             status failure "Codex has $blocking open P0/P1 finding(s). Fix them, resolve the threads, then comment @codex review."
             exit 1
           fi
-          if [ "$unres" = true ] && [ "$recent" = true ] && [ $((blocking + minor)) -eq 0 ]; then
+          if [ "$unres" = true ] && [ "$recent" = true ] && [ "$fresh" -eq 0 ] && [ $((blocking + minor)) -eq 0 ]; then
             status pending "Codex reported open findings on $short that aren't posted as review threads yet. Comment on the PR to re-check."
             exit 0
           fi
