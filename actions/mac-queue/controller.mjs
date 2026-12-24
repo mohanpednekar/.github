@@ -85,6 +85,16 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       await api.retry(a.repository,a.runId);
       return {status:'retry-requested',runId:a.runId};
     }
+    // A run that used up its retries only because GitHub never found a Mac didn't test or build
+    // anything: it doesn't close the slot. The item goes back in line for a fresh run, so a long
+    // Mac shortage can't leave the newest build unbuilt until the next commit.
+    if (run.conclusion !== 'success' && jobs.some(dropped) && !jobs.some(realFailure) &&
+        jobs.every(j=>!mac(j)||dropped(j)||j.conclusion==='skipped')) {
+      if (a.manual) state.manual.unshift(a.manual);
+      state.active=null;
+      await save(state);
+      return {status:'finished',runId:a.runId,conclusion:'no-mac'};
+    }
     state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion};
     state.active=null;
     await save(state);
