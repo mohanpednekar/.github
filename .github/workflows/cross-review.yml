@@ -582,10 +582,19 @@ jobs:
           fi
           reviewed=$(jq -r '.commit_sha // ""' <<<"$state")
           st=$(jq -r '.status // ""' <<<"$state")
-          # Anything but a plain false counts as findings, so an odd value waits rather than passes.
-          any=$(jq -r 'if .has_any_findings == false or .has_any_findings == null then "false" else "true" end' <<<"$state")
-          since=$(jq -r '[(.a.nodes + .b.nodes)[]?.editedAt] | unique | sort | reverse | .[1] // empty' <<<"$summary")
-          if [ -z "$since" ]; then since=$(jq -r '.createdAt' <<<"$summary"); fi
+          # has_unresolved_findings is Codex's own view of open findings (has_any_findings stays true for
+          # the rest of the PR once Codex has found anything, so it can't be used). Anything but a plain
+          # false counts as open.
+          unres=$(jq -r 'if .has_unresolved_findings == false then "false" else "true" end' <<<"$state")
+          # Codex edits its summary when a review round starts and again when it ends, and may post the
+          # round's review just before or after the closing edit. So this round started at the older of
+          # the two newest edits (or when the comment was made), and the newest edit says how recent it is.
+          edits=$(jq -c '[(.a.nodes + .b.nodes)[]?.editedAt] | unique | sort | reverse' <<<"$summary")
+          created=$(jq -r '.createdAt' <<<"$summary")
+          since=$(jq -r --arg c "$created" '.[1] // $c' <<<"$edits")
+          latest=$(jq -r --arg c "$created" '.[0] // $c' <<<"$edits")
+          recent=false
+          if [ $(( $(date -u +%s) - $(date -u -d "$latest" +%s) )) -lt 300 ]; then recent=true; fi
           short=${HEAD_SHA:0:7}
           if [ ${#reviewed} -lt 7 ] || [ "${HEAD_SHA#"$reviewed"}" = "$HEAD_SHA" ]; then
             status pending "Waiting for Codex to review commit $short. Comment @codex review if it doesn't start."; exit 0
@@ -599,10 +608,9 @@ jobs:
           esac
 
           # Blocking: every unresolved thread Codex started, unless its badge says P2 or P3. A Codex thread
-          # whose first comment someone else edited blocks too, resolved or not. When Codex reports findings,
-          # this round's threads (from a Codex review of this exact commit, posted since the round started)
-          # must exist before anything is decided: Codex may mark the summary done a moment before it posts
-          # them, posting them starts no re-check, and an older review of the same commit doesn't count.
+          # whose first comment someone else edited blocks too, resolved or not. "new" threads are this
+          # round's: from a Codex review of this exact commit, posted since the round started, so an older
+          # review of the same commit doesn't count as this round's.
           tally() {
             nodes reviewThreads 'isResolved comments(first: 1) { nodes {
                                    author { __typename login } editor { __typename login } body
@@ -620,18 +628,17 @@ jobs:
                     "\(n("blocking")) \(n("minor")) \(n("edited")) \(map(select(endswith("-new"))) | length)"'
           }
           tally=$(tally)
+          # Right after Codex finishes a round with open findings, its new threads may not be posted
+          # yet, and posting them starts no re-check, so wait for them. Later runs (a maintainer's
+          # comment after resolving threads) trust the threads as they are.
           tries=0
-          while [ "$any" = true ] && [[ $tally =~ \ 0$ ]] && [ $tries -lt 4 ]; do
+          while [ "$unres" = true ] && [ "$recent" = true ] && [[ $tally =~ \ 0$ ]] && [ $tries -lt 4 ]; do
             sleep 20; tries=$((tries + 1)); tally=$(tally)
           done
           if ! [[ $tally =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]]; then
             echo "::error::Unexpected thread tally: $tally"; exit 1
           fi
           read -r blocking minor edited fresh <<<"$tally"
-          if [ "$any" = true ] && [ "$fresh" -eq 0 ]; then
-            status pending "Codex reported findings on $short that aren't posted as review threads yet. Comment @codex review if this stays."
-            exit 0
-          fi
 
           if [ "$edited" -gt 0 ]; then
             status failure "Someone other than Codex edited $edited of Codex's review comment(s). Delete them and comment @codex review."
@@ -640,6 +647,10 @@ jobs:
           if [ "$blocking" -gt 0 ]; then
             status failure "Codex has $blocking open P0/P1 finding(s). Fix them, resolve the threads, then comment @codex review."
             exit 1
+          fi
+          if [ "$unres" = true ] && [ "$recent" = true ] && [ $((blocking + minor)) -eq 0 ]; then
+            status pending "Codex reported open findings on $short that aren't posted as review threads yet. Comment on the PR to re-check."
+            exit 0
           fi
           extra=""; if [ "$minor" -gt 0 ]; then extra=" ($minor minor finding(s) left open)"; fi
           status success "Codex found no blocking problems in $short$extra."
