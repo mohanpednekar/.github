@@ -35,7 +35,7 @@
 # the first run after it is ready for review (opened as ready, or marked ready from draft). Every run
 # before (while a draft) and after it is a normal review. The adversarial run leaves a marker comment;
 # once that exists, later runs are normal reviews, and they re-check every blocking finding the
-# adversarial review raised. If the adversarial run can't finish (missing key, outage, a newer push
+# adversarial review raised. If the adversarial run can't finish (outage, a newer push
 # cancels it), no marker is written and the next run is adversarial again. Either kind fails only for
 # blocking problems (wrong behaviour, crashes, data loss, security holes, broken build or tests). Style
 # and nits are reported but never fail it.
@@ -49,7 +49,8 @@
 #
 # Secrets (repo or org Actions secrets; pass only these, not `secrets: inherit`):
 #   - Claude: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY
-# A missing key fails `cross-review/claude` with a message naming it, on PRs Claude has to review.
+# The key is optional: in a repo without one, `cross-review/claude` passes as "Not reviewed: no Claude
+# key", so Claude's review only runs where the repo owner chose to add a key.
 # OPENAI_API_KEY is still accepted so older callers keep working, but it isn't used.
 #
 # Call it from a repo with:
@@ -400,9 +401,9 @@ jobs:
                summary "$msg"; status success "$msg"; exit 0 ;;
           esac
           if [ -n "$MISSING" ]; then
-            msg="Add the Actions secret $MISSING in this repository's settings, then re-run this check."
-            summary "Cross review can't run. $msg"; echo "::error::$msg"
-            status failure "Missing secret: $MISSING"; exit 1
+            msg="Not reviewed: no Claude key in this repo (add $MISSING to turn Claude's review on)."
+            summary "$msg"; echo "::notice::$msg"
+            status success "$msg"; exit 0
           fi
           if [ "$REVIEW_RESULT" != success ]; then
             msg="Claude's review didn't finish (review job: $REVIEW_RESULT)."
