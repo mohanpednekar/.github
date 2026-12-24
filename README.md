@@ -71,7 +71,7 @@ unassigned Mac job can retry on the same run (bounded); a real failure is termin
 for that commit. A failed daily validation runs again as soon as a build task of the same project has succeeded since the failure (the next green build), the same day or later, ahead of other non-build work; a changed main commit may revalidate a failed weekly slot;
 successful slots are not repeated. The Linux coordinator polls a live chain every
 minute for up to 25 minutes per run, then leaves its durable grant intact for the
-next scheduled or manual wake. It yields to queued manual dispatches before
+next scheduled or manual wake. Builds (`change` tasks) are admitted first, so no scan, validation or screenshot run holds back a TestFlight build; then manual requests, checks more than 12 hours late, a failed daily's retry and on-time checks. A daily/weekly check a full day late goes ahead of builds, so it can't starve. It yields to queued manual dispatches before
 admitting more automatic work. When idle it keeps checking for new commits until its
 budget ends. GitHub can delay scheduled runs by hours, so a run that ends without
 ambiguity dispatches the next controller run itself (queued by the concurrency group);
