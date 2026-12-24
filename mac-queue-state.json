@@ -6,9 +6,8 @@
     "key": "mohanpednekar/tens:dev",
     "slot": "0dd209359d0467e6b6e14479687a0c42639c7d42",
     "sha": "0dd209359d0467e6b6e14479687a0c42639c7d42",
-    "runAttempt": 1,
-    "runId": 51553851322,
-    "retryAttempt": 2
+    "runAttempt": 2,
+    "runId": 51553851322
   },
   "completed": {
     "mohanpednekar/logiverse:dev": {
