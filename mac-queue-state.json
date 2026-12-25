@@ -6,7 +6,8 @@
       "sha": "d66380834421687175e1e4983c9be5b0c217a691",
       "at": 1798170079396,
       "runId": 51718224869,
-      "conclusion": "failure"
+      "conclusion": "failure",
+      "checked": true
     },
     "manual:51418946468": {
       "slot": "51418946468",
