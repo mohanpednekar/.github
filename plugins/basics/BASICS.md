@@ -27,6 +27,10 @@ review, security/permission gates, and requests needing a real decision. Record 
 implementation checkpoint in the corresponding issue/PR so either agent can resume without duplication.
 Finish current work before starting another; don't leave settled discussions hanging.
 
+## Game payment constitution
+
+For every game, read [Game Payment Constitution](../../GAME_PAYMENT_CONSTITUTION.md) before designing, implementing, reviewing or advertising purchases, subscriptions, currencies, trials or ads. It is an owner-wide product constraint, not a repo-specific override: paid acceleration in solo noncompetitive play is allowed; no direct or indirect paid advantage in any multiplayer or competitive mode; purchases must be voluntary and appealing, proactively nudged only at happy/receptive moments, never distress, shortage or failure. Show honest terms and free alternatives, and respect decline/cancel. On a payment-related PR, explicitly test the equality and noncoercion rules. If the plugin is absent, read the same document at `https://github.com/mohanpednekar/.github/blob/main/GAME_PAYMENT_CONSTITUTION.md`.
+
 ## Changes
 
 - Keep a change to what was asked. Unrelated cleanups go in their own PR.
