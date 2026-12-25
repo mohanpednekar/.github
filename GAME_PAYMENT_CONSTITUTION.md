@@ -10,6 +10,7 @@ Paying to defeat another player, improve a competitive position or gain an advan
 
 - Competitive entry, attempts, puzzle/gameplay conditions, time, scoring, information, assistance, matchmaking, promotion and earned rewards must not depend on spending, subscriptions, ads watched or commercial status.
 - Any paid currency, boost, skip, extra life, premium stat or acceleration is ignored by competitive and multiplayer play, including indirect transfer through a stronger solo save, purchasable reward or exclusive preview of a ranked board. Normal acquired skill from playing is fine; actual competitive opportunities must be equal.
+- A currency that can be bought may be awarded for competition, but cannot be spent in multiplayer or competitive play at all, even when the particular units were earned for free. Example: a league can grant a purchasable resource as a prize for solo use, but that balance must never buy entry, retries, hints, checks or competitive bonuses. Do not route earned and purchased units of a fungible currency through different competitive privileges.
 - Cosmetic purchases are allowed if purely expressive and do not affect visibility, readability, timing, information or results. Earned competitive honors must be earned, not sold.
 - Competitive progress and scores are based on genuine eligible play, never automatic paid skips, synthetic records or Dev/test data. Protect rankings and rewards against duplicated or unverified claims.
 
