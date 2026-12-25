@@ -1,5 +1,13 @@
 {
-  "active": null,
+  "active": {
+    "repository": "mohanpednekar/logiverse",
+    "workflow": "native-validation.yml",
+    "queueId": "19a201dd-0eeb-4f26-8c9f-ffad0b9f6a76",
+    "key": "mohanpednekar/logiverse:nightly",
+    "slot": "20812",
+    "sha": "9a81f7f74c0c799f035582d62a940e3ee5fc0dc1",
+    "runAttempt": 1
+  },
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "9a81f7f74c0c799f035582d62a940e3ee5fc0dc1",
