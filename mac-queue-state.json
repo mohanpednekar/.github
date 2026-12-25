@@ -1,5 +1,13 @@
 {
-  "active": null,
+  "active": {
+    "repository": "mohanpednekar/logiverse",
+    "workflow": "testflight.yml",
+    "queueId": "c2305736-23b4-467b-9f75-11702103bb5a",
+    "key": "mohanpednekar/logiverse:dev",
+    "slot": "4566763f14a5412fb3ebb08a4491673be0a9a2ee",
+    "sha": "4566763f14a5412fb3ebb08a4491673be0a9a2ee",
+    "runAttempt": 1
+  },
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "d66380834421687175e1e4983c9be5b0c217a691",
