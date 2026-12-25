@@ -40,12 +40,16 @@
 # blocking problems (wrong behaviour, crashes, data loss, security holes, broken build or tests). Style
 # and nits are reported but never fail it.
 #
-# The caller must use `pull_request_target` (plus `issue_comment` for the Codex re-checks), so the gate
-# itself always comes from the base branch and a PR can't edit the workflow that reviews it. The PR's
+# The caller runs on `workflow_run` after a small trigger workflow that runs on the PR's events (public
+# repos block `pull_request_target` by default since 2 December 2026; private repos may use it directly),
+# plus `issue_comment` for the Codex re-checks. Both run the default branch's copy of the caller, so the
+# gate itself always comes from the base branch and a PR can't edit the workflow that reviews it; the
+# trigger workflow from the PR holds no secrets and only starts the caller. The PR's
 # code is only read, never run: its agent config (hooks, settings, plugins) is removed and every
 # CLAUDE.md/AGENTS.md (and .local/.override variant) comes from the base branch before Claude starts,
 # and Claude gets a read-only token. A PR that changes workflows can still add its own workflow that
-# posts a fake status, so the comment says to check those by hand.
+# posts a fake status, or drop the trigger workflow so no status is set (which blocks the merge once
+# both statuses are required), so the comment says to check workflow changes by hand.
 #
 # Secrets (repo or org Actions secrets; pass only these, not `secrets: inherit`):
 #   - Claude: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY
@@ -53,12 +57,27 @@
 # key", so Claude's review only runs where the repo owner chose to add a key.
 # OPENAI_API_KEY is still accepted so older callers keep working, but it isn't used.
 #
-# Call it from a repo with:
+# Call it from a repo with two files. The trigger, `.github/workflows/cross-review-trigger.yml`:
+#
+#   name: Cross review trigger
+#   on:
+#     pull_request:
+#       types: [opened, synchronize, reopened, ready_for_review]
+#   permissions: {}
+#   jobs:
+#     noted:
+#       runs-on: ubuntu-latest
+#       timeout-minutes: 2
+#       steps:
+#         - run: echo "Cross review (main's copy) picks this PR up when this run ends."
+#
+# And the caller, `.github/workflows/cross-review.yml`:
 #
 #   name: Cross review
 #   on:
-#     pull_request_target:
-#       types: [opened, synchronize, reopened, ready_for_review]
+#     workflow_run:
+#       workflows: [Cross review trigger]
+#       types: [completed]
 #     issue_comment:
 #       types: [created, edited]
 #   permissions:
@@ -70,7 +89,7 @@
 #     cross-review:
 #       # PR comments only, from Codex or a maintainer, so other bots' comments don't start runs.
 #       if: >-
-#         github.event_name == 'pull_request_target' ||
+#         github.event_name == 'workflow_run' ||
 #         (github.event.issue.pull_request &&
 #          (github.event.comment.user.login == 'chatgpt-codex-connector[bot]' ||
 #           contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
@@ -127,9 +146,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
-          EVENT_PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          EVENT_PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
           IS_PR_COMMENT: ${{ github.event.issue.pull_request && 'true' || 'false' }}
-          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+          RUN_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           DEFAULT_REVIEWER: ${{ inputs.default-reviewer }}
           HAS_CLAUDE_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -137,20 +159,37 @@ jobs:
           set -euo pipefail
           out() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
 
+          # A "review event" is a PR being opened, pushed to, reopened or marked ready: pull_request_target
+          # directly, or workflow_run after the caller's small trigger workflow ran on pull_request (public
+          # repos block pull_request_target). Both run the default branch's copy of the caller.
           case "$EVENT_NAME" in
-            pull_request_target) ;;
+            pull_request_target|workflow_run) REVIEW_EVENT=true ;;
             issue_comment)
+              REVIEW_EVENT=false
               if [ "$IS_PR_COMMENT" != true ]; then
                 echo "::error::cross-review only handles comments on pull requests (see the top of cross-review.yml)."
                 exit 1
               fi ;;
-            *) echo "::error::Call cross-review from pull_request_target and issue_comment (see the top of cross-review.yml)."
+            *) echo "::error::Call cross-review from workflow_run (or pull_request_target) and issue_comment (see the top of cross-review.yml)."
                exit 1 ;;
           esac
           PR=$EVENT_PR
+          if [ "$EVENT_NAME" = workflow_run ] && [ -z "$PR" ]; then
+            # GitHub leaves pull_requests empty for PRs from forks, so look the PR up by its branch.
+            PR=$(gh api "repos/$REPO/pulls?state=open&head=$RUN_HEAD_OWNER:$RUN_HEAD_BRANCH&per_page=100" \
+              --jq "[.[] | select(.head.sha == \"$EVENT_HEAD_SHA\")][0].number // empty")
+            if [ -z "$PR" ]; then
+              if [ "$RUN_HEAD_REPO" != "$REPO" ]; then
+                out head_sha "$EVENT_HEAD_SHA"; out skip true
+                out skip_reason "Not reviewed: PR from a fork. Review it by hand."; exit 0
+              fi
+              echo "::error::No open PR found for commit $EVENT_HEAD_SHA on $RUN_HEAD_BRANCH."
+              exit 1
+            fi
+          fi
           out pr "$PR"
 
-          if [ "$EVENT_NAME" = pull_request_target ]; then
+          if [ "$REVIEW_EVENT" = true ]; then
             # Pending first, so an earlier pass on this same commit can't be used to merge mid-review.
             for ctx in cross-review/claude cross-review/codex; do
               gh api "repos/$REPO/statuses/$EVENT_HEAD_SHA" -f state=pending -f context="$ctx" \
@@ -165,7 +204,7 @@ jobs:
           IS_DRAFT=$(jq -r '.draft' <<<"$pr_json")
           PR_USER=$(jq -r '.user.login' <<<"$pr_json")
           # The review runs on the commit the event named; a newer push starts its own run.
-          if [ "$EVENT_NAME" = pull_request_target ]; then HEAD_SHA=$EVENT_HEAD_SHA; fi
+          if [ "$REVIEW_EVENT" = true ]; then HEAD_SHA=$EVENT_HEAD_SHA; fi
           out head_sha "$HEAD_SHA"
 
           if [ "$HEAD_REPO" != "$REPO" ]; then
@@ -227,13 +266,13 @@ jobs:
     name: review
     needs: plan
     if: >-
-      github.event_name == 'pull_request_target' && needs.plan.outputs.skip == 'false' &&
+      github.event_name != 'issue_comment' && needs.plan.outputs.skip == 'false' &&
       contains(needs.plan.outputs.reviewers, 'claude') && needs.plan.outputs.missing == ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # A newer push replaces a review still running on an older head.
     concurrency:
-      group: cross-review-${{ github.repository }}-${{ github.event.pull_request.number || github.event.issue.number }}
+      group: cross-review-${{ github.repository }}-${{ needs.plan.outputs.pr }}
       cancel-in-progress: true
     # Read-only on purpose: the reviewers read untrusted PR content, so they get no token that writes.
     permissions:
@@ -246,7 +285,7 @@ jobs:
       - name: Check out the PR merged onto its base
         uses: actions/checkout@v7
         with:
-          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          ref: refs/pull/${{ needs.plan.outputs.pr }}/merge
           fetch-depth: 2
           persist-credentials: false
 
@@ -254,7 +293,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ needs.plan.outputs.pr }}
           MODE: ${{ needs.plan.outputs.mode }}
         run: |
           set -euo pipefail
@@ -345,12 +384,12 @@ jobs:
   verdict:
     name: verdict
     needs: [plan, review]
-    if: always() && github.event_name == 'pull_request_target'
+    if: always() && github.event_name != 'issue_comment' && needs.plan.outputs.head_sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # One verdict at a time per PR, so two runs can't both record the adversarial review.
     concurrency:
-      group: cross-review-verdict-${{ github.repository }}-${{ github.event.pull_request.number || github.event.issue.number }}
+      group: cross-review-verdict-${{ github.repository }}-${{ needs.plan.outputs.pr }}
       cancel-in-progress: false
     permissions:
       pull-requests: write
@@ -361,8 +400,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ needs.plan.outputs.pr }}
+          HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PLAN_RESULT: ${{ needs.plan.result }}
           REVIEW_RESULT: ${{ needs.review.result }}
@@ -489,7 +528,7 @@ jobs:
     timeout-minutes: 10
     # Only the newest event per PR matters; each run reads Codex's current state from scratch.
     concurrency:
-      group: cross-review-codex-${{ github.repository }}-${{ github.event.pull_request.number || github.event.issue.number }}
+      group: cross-review-codex-${{ github.repository }}-${{ needs.plan.outputs.pr || github.run_id }}
       cancel-in-progress: true
     permissions:
       pull-requests: read
@@ -501,7 +540,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ needs.plan.outputs.pr }}
-          PLAN_HEAD_SHA: ${{ needs.plan.outputs.head_sha || github.event.pull_request.head.sha }}
+          PLAN_HEAD_SHA: ${{ needs.plan.outputs.head_sha || github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PLAN_RESULT: ${{ needs.plan.result }}
           SKIP: ${{ needs.plan.outputs.skip }}
