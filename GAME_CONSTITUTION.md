@@ -149,3 +149,27 @@ Every payment-related proposal and PR must explain (briefly):
 
 1. Amendments require an explicit decision of the owner. Record them in this one canonical document, preserving the relevant history in version control.
 2. Repo-specific rules may clarify implementation or impose stricter constraints, but may not silently dilute or replace constitutional rights and principles.
+
+## Article VIII — Player Safety and Safeguarding
+
+### Section 1. Protection of children and vulnerable players
+
+1. Design for the safety and dignity of children and other vulnerable players. Age-appropriate content, privacy, spending and communication controls shall be built into the game rather than delegated entirely to parents or hidden in disclaimers.
+2. Respect platform age signals, parental controls and applicable consent requirements. Use the minimum necessary age information, not unnecessary birthdates, identity documents or other sensitive identifiers. When age or permission is unknown, apply the safer appropriate default; do not unlock age-restricted content or risky interactions on an unsupported assumption.
+3. Do not target minors or vulnerable players with exploitative purchases, behavioral advertising, profiling, manipulative offers, coercive streak threats, or pressure to disclose information. Use age-appropriate advertising and purchase protections wherever those features are available.
+4. Give players and guardians understandable control of optional social, sharing and spending features. Provide reasonable limits, notice and an easy way to stop, without making safety protections themselves a paid feature.
+
+### Section 2. Safe social interaction
+
+1. Do not design, encourage or tolerate harassment, threats, grooming, exploitation, impersonation, unwanted contact, discriminatory abuse, coercion or other harmful conduct between players.
+2. Default to the least invasive social experience appropriate to the game. Separate optional identity, discovery, chat, friend requests and public sharing from core gameplay; avoid public exposure of precise location, contact details or unnecessary identifying data, particularly for minors.
+3. Where players can communicate or interact, provide accessible reporting, blocking or muting appropriate to the feature; respect blocks across relevant surfaces and prevent circumvention, spam or retaliation. Use effective moderation and age-appropriate contact restrictions, including protection against unsolicited adult-to-minor contact.
+4. Do not introduce unrestricted communication, user-generated content or contact discovery unless safeguards can be operated effectively. A small or independent game may choose safer structured interactions, platform-provided controls or no social communication at all.
+5. Competition, safety restrictions and moderation shall be fair and independent of payment. No player may purchase a bypass of age, block, communication or moderation boundaries.
+
+### Section 3. Prevention, response and accountability
+
+1. Anticipate reasonably foreseeable misuse, not just intended happy-path behavior. Before releasing a new social or safety-sensitive feature, assess age suitability, abuse scenarios, data exposure, reporting/blocking flows and how safeguards behave when services fail or identity is uncertain.
+2. Make safety reporting easy to find, handle credible reports and serious risks promptly, and protect the privacy of affected people. Take proportionate corrective action and provide a reasonable route to correct mistakes or appeal restrictions where applicable.
+3. Retain only the evidence necessary to address abuse and preserve safety, with appropriate access, retention and deletion controls. Never publicly identify a victim or expose a report or sensitive material without a sound authorized basis.
+4. Test safeguards with synthetic or isolated test accounts, not real vulnerable players; never manufacture live reports, harassment or competitive records for testing. Do not describe a feature as safe, moderated or age-verified beyond the evidence available. Unresolved material safety failures block distribution of the affected feature.
