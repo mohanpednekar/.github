@@ -28,6 +28,7 @@ This Constitution establishes the owner's enduring principles for every present 
 1. Respect the player's attention and time. Do not interrupt play unnecessarily, manufacture needless or manipulative waiting, obscure ordinary actions or impose coercive penalties for choosing to stop. Intentional pacing, disclosed time-limited challenges and ordinary clearly explained game consequences are legitimate.
 2. Prefer an intuitive game interface over instructions that restate the obvious. Explain unfamiliar mechanics, meaningful costs, irreversible actions and important trade-offs when they matter.
 3. Use clear, honest feedback. Mistakes shall be recoverable where the game permits; errors and unavailable features shall be explained without pressure or deception.
+4. Respect healthy engagement. Notifications and reminders shall be useful, optional where practicable, and easy to manage or silence. Do not exploit fear of missing out, guilt, artificial urgency or compulsive habits to keep players engaged. Clearly disclosed daily or time-limited gameplay is legitimate; players shall be free to take breaks without manufactured pressure.
 
 ### Section 2. Consistency and accessibility
 
@@ -112,6 +113,11 @@ Every payment-related proposal and PR must explain (briefly):
 2. Persist and synchronize state reliably where supported, with safe recovery from interruptions, account changes, conflicting edits and failed transactions. Clearly distinguish authoritative progress from test, practice or sandbox data.
 3. If a server, cloud service or device is unavailable, apply a consistent, honest failure policy. Never invent a successful save, reward, purchase or competitive result. Preserve recoverable state where possible and explain what the player needs to do without demanding payment for recovery.
 
+### Section 3. Security and incident accountability
+
+1. Provide a responsible way to report security weaknesses and serious reliability or privacy concerns. Investigate credible reports, contain incidents and repair material vulnerabilities promptly, with proportionate protection for affected players.
+2. Communicate material problems, risks and remedies honestly and promptly to affected players when appropriate. Do not conceal serious known issues, expose sensitive reports or claim protections or recovery that have not been verified.
+
 ## Article VI — Engineering and Release
 
 ### Section 1. Stewardship and simplicity
@@ -131,6 +137,7 @@ Every payment-related proposal and PR must explain (briefly):
 1. Keep development, internal testing, public beta and production distribution deliberately separated. Internal authorization does not authorize public release, store submission, live payments or external action.
 2. Promote only the exact build that satisfies the required checks for its intended audience; do not claim a build, public feature or release exists without verification.
 3. Preserve active work and authorized hold points. Prioritize completion, avoid redundant builds and use scarce native runners efficiently; specific scheduling and approval rules belong in shared engineering guidance.
+4. Represent the game honestly in store listings, websites, screenshots, trailers, reviews and release communications. Do not fabricate player testimonials or performance, misrepresent concept art or AI-generated media as actual gameplay, or promise unverified features, availability or results. Provide truthful attribution and disclose material limitations or AI use where relevant or required.
 
 ## Article VII — Application, Review and Amendment
 
@@ -173,3 +180,15 @@ Every payment-related proposal and PR must explain (briefly):
 2. Make safety reporting easy to find, handle credible reports and serious risks promptly, and protect the privacy of affected people. Take proportionate corrective action and provide a reasonable route to correct mistakes or appeal restrictions where applicable.
 3. Retain only the evidence necessary to address abuse and preserve safety, with appropriate access, retention and deletion controls. Never publicly identify a victim or expose a report or sensitive material without a sound authorized basis.
 4. Test safeguards with synthetic or isolated test accounts, not real vulnerable players; never manufacture live reports, harassment or competitive records for testing. Do not describe a feature as safe, moderated or age-verified beyond the evidence available. Unresolved material safety failures block distribution of the affected feature.
+
+## Article IX — Game Preservation and Service Continuity
+
+### Section 1. Preserve lasting value
+
+1. Consider the full lifetime of each game, not only its launch. Where practicable, design standalone play, legitimately acquired content, records and progress to remain usable independently of optional online services. Do not introduce an unnecessary dependency solely to maintain engagement or revenue.
+2. Be transparent about material online dependencies, subscription duration and what a purchase can reasonably guarantee. A permanent content entitlement is not a promise of perpetual external infrastructure; honor the promised value and preserve equivalent access wherever technically and legally feasible.
+
+### Section 2. Responsible discontinuation
+
+1. If a game or service must be materially reduced or discontinued, plan an orderly transition, give reasonable advance notice when feasible, and explain what will remain playable, what will stop working, and the options available to players.
+2. Preserve earned progress, honors and legitimate purchases where practicable. Offer safe recovery, export or a standalone alternative where appropriate without compromising other players' privacy, security or competitive integrity; handle remaining paid obligations and remedies fairly. Never demand payment merely to recover existing value lost due to discontinuation.
