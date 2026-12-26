@@ -17,7 +17,7 @@ This Constitution establishes the owner's enduring principles for every present 
 ### Section 2. Progression and replayability
 
 1. Progression shall reward meaningful participation, skill or strategy; difficulty and pacing shall be intentional, understandable and achievable.
-2. Content intended for repeated play shall offer genuine variety or evolving challenges. Avoid repetition that exists only to create grind. For generated puzzles or challenges, validate solvability and suitability for the intended difficulty; use specific fixed examples only where genuinely needed to teach a concept.
+2. Content intended for repeated play shall offer genuine variety or evolving challenges. Avoid repetition that exists only to create grind. Validate generated or authored puzzles and challenges for solvability and suitability for the intended difficulty. Use procedural variety for replayable content where it serves the game; intentionally authored, shared or tutorial content is legitimate where it has a clear creative, teaching or fairness purpose.
 3. Rewards shall feel worthwhile and consistent with the game. Preserve the significance of earned milestones; avoid arbitrary gates or padding solely to extend play time.
 4. Plan expansion so new content integrates naturally with existing systems and does not unnecessarily invalidate prior accomplishments.
 
@@ -25,7 +25,7 @@ This Constitution establishes the owner's enduring principles for every present 
 
 ### Section 1. Player agency and time
 
-1. Respect the player's attention and time. Do not interrupt play unnecessarily, manufacture waiting, obscure ordinary actions or punish a player for choosing to stop.
+1. Respect the player's attention and time. Do not interrupt play unnecessarily, manufacture needless or manipulative waiting, obscure ordinary actions or impose coercive penalties for choosing to stop. Intentional pacing, disclosed time-limited challenges and ordinary clearly explained game consequences are legitimate.
 2. Prefer an intuitive game interface over instructions that restate the obvious. Explain unfamiliar mechanics, meaningful costs, irreversible actions and important trade-offs when they matter.
 3. Use clear, honest feedback. Mistakes shall be recoverable where the game permits; errors and unavailable features shall be explained without pressure or deception.
 
@@ -41,7 +41,7 @@ This Constitution establishes the owner's enduring principles for every present 
 
 1. Every player in a competitive or multiplayer mode shall be subject to the same applicable rules, eligibility, information, attempts, scoring and reward conditions, independent of commercial status.
 2. Competitions shall measure genuine gameplay rather than entitlement, purchased resources, a commercially accelerated save or paid early access to a ranked opportunity. Progression benefits in solo play may not spill over.
-3. Rankings, ties, promotion, demotion, rewards and participation rules shall be consistently defined and understandable. Account or device changes shall not grant extra attempts, advantages or duplicate rewards.
+3. Rankings, ties, promotion, demotion, rewards and participation rules shall be consistently defined and understandable. Changing devices, reinstalling or switching sessions shall not reset the same player's attempt budget, create advantages or duplicate rewards. Distinct legitimate players receive their own equal allocation under the same rules.
 
 ### Section 2. Genuine results and trust
 
@@ -108,7 +108,7 @@ Every payment-related proposal and PR must explain (briefly):
 
 ### Section 2. Progress and reliability
 
-1. Treat legitimate progress, achievements, records and purchased entitlements as valuable player property. Prevent avoidable loss, silent overwrites, duplicate credits and unauthorized transfers.
+1. Treat legitimate progress, achievements, records and purchased entitlements as valuable to the player, and safeguard them. Prevent avoidable loss, silent overwrites, duplicate credits and unauthorized transfers.
 2. Persist and synchronize state reliably where supported, with safe recovery from interruptions, account changes, conflicting edits and failed transactions. Clearly distinguish authoritative progress from test, practice or sandbox data.
 3. If a server, cloud service or device is unavailable, apply a consistent, honest failure policy. Never invent a successful save, reward, purchase or competitive result. Preserve recoverable state where possible and explain what the player needs to do without demanding payment for recovery.
 
