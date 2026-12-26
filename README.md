@@ -2,13 +2,13 @@
 
 One place for everything that applies to every repository I work on, so each repo gets the basics
 right without copying them. **Nothing here is specific to one repo.** Each repo keeps its own rules,
-commands and overrides in its own files; where the two differ, the repo wins.
+commands and overrides in its own files; where the two differ, the repo wins, except that game-specific rules must comply with the Game Constitution.
 
 ## What's here
 
 | Path | What it does | How a repo gets it |
 | --- | --- | --- |
-| `GAME_PAYMENT_CONSTITUTION.md` | Owner-wide fair game payment and noncoercive monetisation rules | Read via the shared basics plugin or an explicit link in each game's AI instructions |
+| `GAME_CONSTITUTION.md` | Owner-wide Game Constitution: gameplay, player experience, competition, payments, privacy and engineering | Read via the shared basics plugin or an explicit link in each game's AI instructions. Existing `GAME_PAYMENT_CONSTITUTION.md` links forward to this document |
 | `plugins/basics/` | Claude Code plugin: baseline working rules (loaded at every session start), a generic `code-reviewer` agent and an `optimize-ai-files` skill | Opt in once, see below |
 | `pull_request_template.md`, `ISSUE_TEMPLATE/` | Default PR template and issue forms (bug report, feature request) | Automatic for any public repo of mine without its own |
 | `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `SUPPORT.md`, `FUNDING.yml` | Default community health files | Automatic for any public repo of mine without its own |
