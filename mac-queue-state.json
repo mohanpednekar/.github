@@ -1,21 +1,5 @@
 {
-  "active": {
-    "repository": "mohanpednekar/logiverse",
-    "workflow": "screenshots.yml",
-    "queueId": "3e9e219f-36ad-4c05-8c09-d2ef238f5bdb",
-    "key": "manual:51908252793",
-    "slot": "51908252793",
-    "sha": "f2c1b620afd303c13374cced4483e9184511d94f",
-    "runAttempt": 1,
-    "manual": {
-      "id": "51908252793",
-      "repository": "mohanpednekar/logiverse",
-      "task": "screenshots",
-      "version": "",
-      "at": 1798265969696
-    },
-    "runId": 51908358480
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "f2c1b620afd303c13374cced4483e9184511d94f",
@@ -69,6 +53,13 @@
       "sha": "c8246b09523c4e4d1c9526a7d96f2b02fa7fdb1c",
       "at": 1798153309962,
       "runId": 51659783813,
+      "conclusion": "failure"
+    },
+    "manual:51908252793": {
+      "slot": "51908252793",
+      "sha": "f2c1b620afd303c13374cced4483e9184511d94f",
+      "at": 1798275199097,
+      "runId": 51908358480,
       "conclusion": "failure"
     }
   },
