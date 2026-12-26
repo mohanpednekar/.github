@@ -20,7 +20,7 @@ We make games to enjoy, not to exploit. Gameplay, fairness, player agency, lasti
 
 ### Section 1. Player agency and time
 
-- Respect time and attention. Avoid unnecessary interruption, coercive waiting, confusing controls and manipulative notifications, urgency or fear of missing out. Let players take breaks.
+- Respect time and attention. Avoid unnecessary interruption, coercive waiting, confusing controls and manipulative notifications, urgency or fear of missing out. Let players take breaks. Reminders should be useful, optional when practicable, and easy to silence.
 - Explain unfamiliar mechanics, meaningful costs and irreversible choices when needed, not obvious actions. Give honest, recoverable feedback where possible. Disclosed pacing, timed challenges and ordinary consequences are fine; manufactured pressure is not.
 
 ### Section 2. Consistency and accessibility
@@ -66,11 +66,11 @@ We make games to enjoy, not to exploit. Gameplay, fairness, player agency, lasti
 
 ### Section 1. Privacy and consent
 
-- Collect, share and retain only necessary data; disclose uses honestly. Protect identifiers, credentials and purchases. Never sell or misuse player data, demand unnecessary permissions or accounts, or invasive profiling. Honor informed sharing choices, platform protections and applicable deletion controls.
+- Collect, share and retain only necessary data; disclose uses honestly. Protect identifiers, credentials and purchases. Never sell or misuse player data, demand unnecessary permissions or accounts, or use invasive profiling. Honor informed sharing choices, platform protections and applicable deletion controls.
 
 ### Section 2. Progress and reliability
 
-- Protect legitimate progress, purchases and rewards against avoidable loss, silent overwrites, duplicated credit and unauthorized transfer. Separate real and experimental data; recover safely from conflicts, interrupted transactions and account/device changes. Be honest when services or saves fail; never charge for recovery of existing value.
+- Protect legitimate progress, purchases and rewards against avoidable loss, silent overwrites, duplicated credit and unauthorized transfer. Separate real and experimental data; recover safely from conflicts, interrupted transactions and account/device changes. When services fail, never invent a successful save, reward, purchase or result; never charge for recovery of existing value.
 
 ### Section 3. Security and incident accountability
 
@@ -84,7 +84,7 @@ We make games to enjoy, not to exploit. Gameplay, fairness, player agency, lasti
 
 ### Section 2. Evidence and quality
 
-- Use appropriate automated tests and adversarial reviews, including fairness, security, privacy, recovery, accessibility and commerce. Test visible player controls and representative devices. Distinguish source, simulation and real-device proof. Never weaken or bypass checks to ship; fix material failures first.
+- Use appropriate automated tests and adversarial reviews, including fairness, security, privacy, recovery, accessibility and commerce. Test visible player controls and representative devices; hidden test-only paths are not player-facing evidence. Distinguish source, simulation and real-device proof. Never weaken or bypass checks to ship; fix material failures first.
 
 ### Section 3. Release discipline
 
@@ -95,7 +95,7 @@ We make games to enjoy, not to exploit. Gameplay, fairness, player agency, lasti
 
 ### Section 1. Supremacy and interpretation
 
-- Every game and AI tool must follow this Constitution. Game-specific rules can be stricter, not weaker. These principles do not grant permission to publish, spend or bypass safeguards.
+- Every game and AI tool must follow this Constitution. Game-specific rules can be stricter, not weaker. Resolve conflicts before shipping. These principles do not grant permission to publish, spend or bypass safeguards.
 
 ### Section 2. Review and enforcement
 
@@ -113,11 +113,11 @@ We make games to enjoy, not to exploit. Gameplay, fairness, player agency, lasti
 
 ### Section 2. Safe social interaction
 
-- Prevent harassment, grooming, coercion, exploitation, impersonation, unwanted contact and discrimination. Minimize social exposure and identifying data. Restrict unsolicited contact, particularly adult-to-minor contact; provide effective blocking, reporting and moderation or omit risky features altogether. No paid bypass.
+- Prevent harassment, grooming, coercion, exploitation, impersonation, unwanted contact and discrimination. Minimize social exposure and identifying data. Restrict unsolicited contact, particularly adult-to-minor contact; provide accessible reporting, effective blocking and moderation across relevant surfaces. Prevent circumvention, spam and retaliation; omit unsafe communication, user content and contact discovery. No paid bypass.
 
 ### Section 3. Prevention, response and accountability
 
-- Assess abuse before launch; test with synthetic or isolated accounts, never real vulnerable players or fabricated live reports. Respond promptly and proportionately, protect reports and victims, provide reasonable appeals, and retain only necessary evidence. Stop release of unresolved material safety risks.
+- Assess safeguards before launch, including uncertain identity and service failure. Test with synthetic or isolated accounts, never real vulnerable players or fabricated live reports. Respond promptly and proportionately, protect reports and victims, provide reasonable appeals, and retain only necessary evidence. Do not overstate safety or age verification. Stop release of unresolved material safety risks.
 
 ## Article IX — Game Preservation and Service Continuity
 
