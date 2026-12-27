@@ -1,20 +1,11 @@
 {
-  "active": {
-    "repository": "mohanpednekar/logiverse",
-    "workflow": "testflight.yml",
-    "queueId": "5b5cf496-8751-435c-b709-a19a8f0e5474",
-    "key": "mohanpednekar/logiverse:dev",
-    "slot": "8da85d3d3db8e7dc4b4841d578c805b362fb02f0",
-    "sha": "8da85d3d3db8e7dc4b4841d578c805b362fb02f0",
-    "runAttempt": 1,
-    "runId": 52075505486
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
-      "slot": "b163fbf81a6325d3b5193cdff20f486d8f12c3f5",
-      "sha": "b163fbf81a6325d3b5193cdff20f486d8f12c3f5",
-      "at": 1798351515644,
-      "runId": 52065360464,
+      "slot": "8da85d3d3db8e7dc4b4841d578c805b362fb02f0",
+      "sha": "8da85d3d3db8e7dc4b4841d578c805b362fb02f0",
+      "at": 1798357967795,
+      "runId": 52075505486,
       "conclusion": "success"
     },
     "manual:51418946468": {
