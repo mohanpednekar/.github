@@ -86,6 +86,8 @@ We make games to enjoy, not to exploit. Gameplay, fairness, player agency, lasti
 
 - Use appropriate automated tests and adversarial reviews, including fairness, security, privacy, recovery, accessibility and commerce. Test visible player controls and representative devices; hidden test-only paths are not player-facing evidence. Distinguish source, simulation and real-device proof. Never weaken or bypass checks to ship; fix material failures first.
 
+- Shift quality and release readiness left: design the checks with the feature, run fast deterministic checks and representative visible-control tests at the earliest practical stage, and validate release identity/configuration before using scarce runners. Keep platform-specific proof, exact-build gates and ordinary approvals intact.
+
 ### Section 3. Release discipline
 
 - Separate development, internal testing, public beta and production. Internal approval never authorizes public deployment, store submission, live billing, new spending or external action. Promote only exact verified builds, preserve active work and use scarce runners efficiently.
