@@ -1,7 +1,6 @@
 // One durable admission controller for every registered macOS workflow.
 // No signing secrets leave the application repositories.
 import { randomUUID } from 'node:crypto';
-import { archivePolicyVersion, equivalentArchivePaths, hasReviewedArchivePolicy } from './archive-payload.mjs';
 
 // Artifact existence is scheduling evidence only. The consumer downloads
 // and validates the receipt contents before any Mac or promotion.
@@ -59,53 +58,15 @@ export const emptyState = (now=Date.now()) => ({active:null, completed:{}, manua
 const day = n => Math.floor(n / 86400000);
 const week = n => Math.floor((day(n) + 3) / 7); // UTC week starts Monday
 const idOf = (p,t) => p.repository + ':' + t.id;
-const validOid = sha => typeof sha==='string' && /^[a-f0-9]{40}$/.test(sha);
 const coolingDown = (state,key,slot,now) => state.cooldowns?.[key]?.slot===slot &&
   Number.isFinite(state.cooldowns[key].until) && now<state.cooldowns[key].until;
-// Re-pin a live verified receipt on every eligibility check. Cached tree
-// evidence is reusable only for the same exact signed identity and policy;
-// a later signed manual/archive run, expired receipt or config change can
-// never suppress the automatic build of a revisited main HEAD.
-async function archiveEvidence(p,t,sha,state,api) {
-  const key=idOf(p,t);
-  if (p.branch!=='main' || !hasReviewedArchivePolicy(p.repository,t.workflow) || !validOid(sha)) return null;
-  try {
-    const receipt=await api.signedReceipt(p.repository,t.workflow);
-    if (!receipt || !validOid(receipt.sha) || !/^[1-9]\d*$/.test(String(receipt.runId??'')) ||
-        !/^\d+\.\d+\.\d+$/.test(receipt.version??'') || !/^[1-9]\d*$/.test(receipt.build??'')) return null;
-    const prior=state.observedMain?.[key];
-    if (prior?.policyVersion===archivePolicyVersion && prior.workflow===t.workflow &&
-        prior.branch===p.branch && prior.sha===sha && prior.signedSha===receipt.sha &&
-        prior.signedRunId===String(receipt.runId) && prior.signedVersion===receipt.version &&
-        prior.signedBuild===receipt.build && Array.isArray(prior.changedPaths)) return prior;
-    const [before,after]=await Promise.all([api.tree(p.repository,receipt.sha),api.tree(p.repository,sha)]);
-    const paths=equivalentArchivePaths(p.repository,t.workflow,before,after);
-    if (paths===null) return null;
-    return {policyVersion:archivePolicyVersion,workflow:t.workflow,branch:p.branch,
-      sha,signedSha:receipt.sha,signedRunId:String(receipt.runId),signedVersion:receipt.version,
-      signedBuild:receipt.build,changedPaths:paths};
-  } catch {
-    // Missing or incomplete proof cannot prevent a genuine build.
-    return null;
-  }
-}
-async function observeEquivalent(p,t,sha,state,api,save,now) {
-  const key=idOf(p,t), evidence=await archiveEvidence(p,t,sha,state,api);
-  if (!evidence) return null;
-  if (evidence===state.observedMain?.[key]) return {evidence,changed:false};
-  const observation={...evidence,at:now};
-  state.observedMain??={};
-  state.observedMain[key]=observation;
-  await save(state); // failed durable write must fail closed, not dispatch
-  return {evidence:observation,changed:true};
-}
 // Share the exact build-eligibility rule with terminal deferral. This
 // reader never changes completed history or releases an admitted grant.
 async function changeDue(p,t,sha,state,api,now) {
   const key=idOf(p,t);
   if (coolingDown(state,key,sha,now)) return false;
   const last=state.completed[key];
-  if (last?.slot!==sha) return !(await archiveEvidence(p,t,sha,state,api));
+  if (last?.slot!==sha) return true;
   if (last.conclusion!=='failure' || last.checked || !last.runId) return false;
   return onlyMissedMac(await api.jobs(p.repository,last.runId));
 }
@@ -199,10 +160,6 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       ? {devReceipt:await api.devReceipt(a.repository,a.runId,a.sha)} : {};
     state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion,...receipt};
     if (state.cooldowns) delete state.cooldowns[a.key];
-    // This includes registered manual Dev archives, which use a different key.
-    if (state.observedMain) for (const task of admittedProject?.tasks??[]) {
-      if (task.trigger==='change' && task.workflow===a.workflow) delete state.observedMain[idOf(admittedProject,task)];
-    }
     state.active=null;
     await save(state);
     // Report this exact outcome before looking at other work on the next tick.
@@ -215,7 +172,6 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     if (await api.hasActive(p.repository,workflows)) return {status:'legacy-active',repository:p.repository};
   }
   let candidates=[];
-  const observedEquivalents=[];
   for (const p of projects) {
     const sha=await api.head(p.repository,p.branch);
     for (const t of p.tasks) {
@@ -246,13 +202,6 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
           if (!previous || previous===sha) continue;
         }
       }
-      if (t.trigger==='change' && last?.slot!==slot) {
-        const equivalent=await observeEquivalent(p,t,sha,state,api,save,now);
-        if (equivalent) {
-          if (equivalent.changed) observedEquivalents.push({repository:p.repository,sha,signedSha:equivalent.evidence.signedSha,signedRunId:equivalent.evidence.signedRunId});
-          continue;
-        }
-      }
       // Builds go first: nothing else on the Mac may hold back a TestFlight build (Mohan,
       // 2026-12-23: "No amount of parallel work should eternally hold back testflight").
       // Then manual requests, overdue checks and on-time checks.
@@ -275,8 +224,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
   const preferBuild=state.buildTurn===true && candidates.some(c=>c.t.trigger==='change');
   candidates.sort((a,b)=>(preferBuild?Number(b.t.trigger==='change')-Number(a.t.trigger==='change'):0)||
     a.priority-b.priority||a.age-b.age||a.key.localeCompare(b.key));
-  const observations=observedEquivalents.length?{observedEquivalents}:{};
-  const next=candidates[0]; if (!next) return {status:'idle',...observations};
+  const next=candidates[0]; if (!next) return {status:'idle'};
   const {p,t,sha,key,slot}=next;
   const queueId=uuid();
   delete state.buildTurn;
@@ -285,7 +233,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
   await save(state);
   const runId=await api.dispatch(p.repository,t.workflow,p.branch,{...t.inputs,...(next.manual?.version?{ios_app_store_version:next.manual.version}:{}),queue_id:queueId,expected_sha:sha});
   if (runId) { state.active.runId=runId; await save(state); }
-  return {status:runId?'dispatched':'dispatch-uncertain',runId,queueId,repository:p.repository,task:t.id,...observations};
+  return {status:runId?'dispatched':'dispatch-uncertain',runId,queueId,repository:p.repository,task:t.id};
 }
 
 // Keep a bounded Linux coordinator alive while it owns or observes work; GitHub's

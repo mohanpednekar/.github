@@ -1,11 +1,4 @@
 import { tick, readConfig, emptyState, drain, shouldRelay, devReceiptPresent } from './controller.mjs';
-import { parsePinnedDevReceipt } from './archive-payload.mjs';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
@@ -28,39 +21,7 @@ const remote=(path,opts)=>request(runnerToken,path,opts);
 const own=(path,opts)=>request(stateToken,path,opts);
 const wf=(repo,file)=>'/repos/'+repo+'/actions/workflows/'+encodeURIComponent(file);
 const runPath=(repo,id)=>'/repos/'+repo+'/actions/runs/'+id;
-const exec=promisify(execFile);
-const oid=value=>typeof value==='string' && /^[a-f0-9]{40}$/.test(value);
-const pinScript=fileURLToPath(new URL('../pin-dev-receipt/pin.sh',import.meta.url));
 const api={
-  // Reuse the existing receipt verifier; a green workflow alone is not a signed binary.
-  signedReceipt: async(repo,workflow)=>{
-    const dir=await mkdtemp(join(tmpdir(),'macq-receipt-'));
-    const out=join(dir,'output');
-    try {
-      await exec('bash',[pinScript],{env:{...process.env,GH_TOKEN:runnerToken,
-        WORKFLOW:workflow,VALIDATION_WORKFLOW:'',GITHUB_REPOSITORY:repo,GITHUB_OUTPUT:out},
-        timeout:120000,maxBuffer:65536});
-      const receipt=parsePinnedDevReceipt(await readFile(out,'utf8').catch(e=>{
-        if(e.code==='ENOENT') return '';
-        throw e;
-      }));
-      if(!receipt) return null;
-      const run=await remote(runPath(repo,receipt.runId));
-      if(run.status!=='completed'||run.conclusion!=='success'||run.head_sha!==receipt.sha||
-         run.head_branch!=='main'||run.head_repository?.full_name!==repo||
-         run.event!=='workflow_dispatch'||!/^macq:/.test(run.display_title??'')) return null;
-      return devReceiptPresent(await remote(runPath(repo,receipt.runId)+'/artifacts?name=dev-receipt&per_page=100'),receipt.runId,receipt.sha)
-        ?receipt:null;
-    } finally {await rm(dir,{recursive:true,force:true});}
-  },
-  tree: async(repo,sha)=>{
-    if(!oid(sha)) throw new Error('Invalid source SHA');
-    const commit=await remote('/repos/'+repo+'/git/commits/'+sha);
-    if(commit.sha!==sha||!oid(commit.tree?.sha)) throw new Error('Source tree mismatch');
-    const tree=await remote('/repos/'+repo+'/git/trees/'+commit.tree.sha+'?recursive=1');
-    if(tree.sha!==commit.tree.sha) throw new Error('Recursive tree mismatch');
-    return tree;
-  },
   head: async(repo,branch)=>(await remote('/repos/'+repo+'/commits/'+encodeURIComponent(branch))).sha,
   run: (repo,id)=>remote(runPath(repo,id)),
   devReceipt: async(repo,id,sha)=>devReceiptPresent(
