@@ -217,46 +217,36 @@ test('a finished controller run relays to the next one only when nothing else wi
   assert.equal(shouldRelay({status:'yielded-to-manual'},false),false);
 });
 
-test('a failed daily takes the next green build whenever it comes, after pending builds',async()=>{
-  const f=fixture(), project={...config[0],tasks:[config[0].tasks[0],config[0].tasks[1]]};
-  let clock=now; const step=()=>f.step({projects:[project],now:clock+=60000});
-  // The day's build has shipped; the daily validation then fails.
-  f.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now-60000,conclusion:'success'};
-  assert.equal((await step()).status,'dispatched');
-  assert.equal(f.state.active.key,'owner/alpha:nightly');
-  f.run={id:10,status:'completed',conclusion:'failure',run_attempt:1,head_sha:'a'};
-  await step();
-  // No newer green build yet: a main move alone doesn't repeat it (nor does an idle wait).
-  assert.equal((await step()).status,'idle');
-  // A new commit builds first; the failed daily waits for that build.
-  f.heads['owner/alpha']='b';
-  f.run={id:10,status:'in_progress',run_attempt:1};
-  assert.equal((await step()).status,'dispatched');
-  assert.equal(f.state.active.key,'owner/alpha:dev');
-  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:'b'};
-  await step();
-  // That green build goes to the daily at once, the same day.
-  f.run={id:10,status:'in_progress',run_attempt:1};
-  assert.equal((await step()).status,'dispatched');
-  assert.equal(f.state.active.key,'owner/alpha:nightly');
-  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:'b'};
-  await step();
-  // Once it has published, nothing more runs that day.
-  f.heads['owner/alpha']='c';
-  f.run={id:10,status:'in_progress',run_attempt:1};
-  assert.equal((await step()).status,'dispatched');
-  assert.equal(f.state.active.key,'owner/alpha:dev');
-  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:'c'};
-  await step();
-  assert.equal((await step()).status,'idle');
+test('one real daily per UTC window despite two later successful Dev builds',async()=>{
+ const f=fixture(), args={projects:[{...config[0],tasks:config[0].tasks.slice(0,2)}]};
+ f.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now-60000,conclusion:'success'};
+ assert.equal((await f.step(args)).status,'dispatched');
+ assert.equal(f.state.active.key,'owner/alpha:nightly');
+ f.run={status:'completed',conclusion:'failure',run_attempt:1,head_sha:'a'}; await f.step(args);
+ for(const sha of ['b','c']){
+   f.heads['owner/alpha']=sha; f.run={status:'in_progress',run_attempt:1};
+   assert.equal((await f.step(args)).status,'dispatched'); assert.equal(f.state.active.key,'owner/alpha:dev');
+   f.run={status:'completed',conclusion:'success',run_attempt:1,head_sha:sha}; await f.step(args);
+   assert.equal((await f.step(args)).status,'idle');
+ }
+ f.run={status:'in_progress',run_attempt:1};
+ const next={...args,now:now+86400000};
+ assert.equal((await f.step(next)).status,'dispatched'); assert.equal(f.state.active.key,'owner/alpha:nightly');
+ assert.equal(f.state.active.sha,'c');
+ f.run={status:'completed',conclusion:'success',run_attempt:1,head_sha:'c'}; await f.step(next);
+ assert.equal((await f.step(next)).status,'idle');
 });
 
-test('a daily that failed on an earlier day still waits for a green build, then goes first among non-builds',async()=>{
+test('a daily that failed on an earlier day gets the next scheduled window',async()=>{
   const f=fixture(), project={...config[0],tasks:[config[0].tasks[0],config[0].tasks[1],config[0].tasks[2]]}, args={projects:[project]};
   f.state.completed['owner/alpha:nightly']={slot:String(Math.floor(now/86400000)-1),sha:'z',at:now-86400000,conclusion:'failure'};
   f.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now-3600000,conclusion:'success',runId:9};
   assert.equal((await f.step(args)).status,'dispatched');
-  assert.equal(f.state.active.key,'owner/alpha:nightly','ahead of the weekly review');
+  assert.equal(f.state.active.key,'owner/alpha:review','older weekly deadline gets its fair turn');
+  f.run={status:'completed',conclusion:'success',run_attempt:1,head_sha:'a'}; await f.step(args);
+  f.run={status:'in_progress',run_attempt:1};
+  assert.equal((await f.step(args)).status,'dispatched');
+  assert.equal(f.state.active.key,'owner/alpha:nightly');
 });
 
 test('builds go ahead of manual requests and checks less than a day late',async()=>{
@@ -287,8 +277,13 @@ test('a run that never got a Mac after every retry goes back in line instead of 
   assert.equal(f.state.completed[key],undefined);
   assert.equal(f.state.active,null);
   f.run={id:10,status:'in_progress',run_attempt:1};
-  assert.equal((await f.step()).status,'dispatched');
-  assert.equal(f.state.active.key,key,'the same build is admitted again with a fresh run');
+  assert.equal(f.state.cooldowns[key].until,now+15*60000);
+  assert.equal((await f.step({projects:[config[0]],now:now+60000})).status,'dispatched');
+  assert.notEqual(f.state.active.key,key,'another eligible task may run during cooldown');
+  f.run={status:'completed',conclusion:'success',run_attempt:1}; await f.step({now:now+60000});
+  f.run={status:'in_progress',run_attempt:1};
+  assert.equal((await f.step({projects:[config[0]],now:now+15*60000})).status,'dispatched');
+  assert.equal(f.state.active.key,key,'same build admitted after bounded cooldown');
   // A Mac job that really ran and failed still closes the slot.
   f.state.active.runAttempt=8; // exact previously admitted attempt
   f.run={id:10,status:'completed',conclusion:'failure',run_attempt:8};
@@ -377,11 +372,12 @@ test('ambiguous pending build metadata never releases a terminal grant or reques
   assert.ok(!f.calls.some(c=>c[0]==='retry'));
 });
 
-test('a daily failure from an older day does not rerun without a newer green Dev',async()=>{
+test('a daily failure from an older day gets next window even without a newer Dev',async()=>{
   const f=fixture(), args={projects:[{...config[0],tasks:config[0].tasks.slice(0,2)}]};
   f.state.completed['owner/alpha:nightly']={slot:String(Math.floor(now/86400000)-1),sha:'a',at:now-60000,conclusion:'failure'};
   f.state.completed['owner/alpha:dev']={slot:'a',at:now-120000,conclusion:'success'};
-  assert.equal((await f.step(args)).status,'idle');
+  assert.equal((await f.step(args)).status,'dispatched');
+  assert.equal(f.state.active.key,'owner/alpha:nightly');
 });
 
 test('daily deadlines age across UTC midnight and eventually outrank continuous Dev commits',async()=>{
@@ -446,7 +442,8 @@ test('a skipped successful Dev workflow never unlocks a stale failed daily retry
   // A lagging API may reveal an immutable receipt later. A negative
   // observation at completion is never cached as permanent ineligibility.
   f.api.devReceipt=async(repo,id,sha)=>{assert.equal(id,10);assert.equal(sha,'a');return true;};
-  assert.equal((await f.step(args)).status,'dispatched');
+  assert.equal((await f.step(args)).status,'idle','even a newly visible receipt cannot reopen the same day');
+  assert.equal((await f.step({...args,now:now+86400000})).status,'dispatched');
   assert.equal(f.state.active.key,'owner/alpha:nightly');
 });
 
@@ -457,6 +454,59 @@ test('historical green Dev without receipt marker is verified, not presumed sign
   f.api.devReceipt=async(repo,id,sha)=>{assert.equal(id,9);assert.equal(sha,'a');return false;};
   assert.equal((await f.step(args)).status,'idle');
   f.api.devReceipt=async()=>true;
-  assert.equal((await f.step(args)).status,'dispatched');
+  assert.equal((await f.step(args)).status,'idle','even a newly visible receipt cannot reopen the same day');
+  assert.equal((await f.step({...args,now:now+86400000})).status,'dispatched');
   assert.equal(f.state.active.key,'owner/alpha:nightly');
+});
+
+const signedSha='a'.repeat(40), observedSha='b'.repeat(40), changedSha='c'.repeat(40), blob='1'.repeat(40);
+const proofTree=(sha,readme,game=blob)=>({sha,truncated:false,tree:[
+ {path:'README.md',mode:'100644',type:'blob',sha:readme},
+ {path:'src',mode:'040000',type:'tree',sha:game},
+ {path:'src/App.jsx',mode:'100644',type:'blob',sha:game}]});
+function signedFixture(){
+ const f=fixture(), repo='mohanpednekar/tens';
+ const project={repository:repo,branch:'main',tasks:[
+  {id:'dev',workflow:'store-release.yml',trigger:'change'},
+  {id:'manual-dev',workflow:'store-release.yml',trigger:'manual'}]};
+ const key=repo+':dev', original={slot:signedSha,sha:signedSha,conclusion:'success',runId:9,at:now-60000};
+ f.heads[repo]=observedSha; f.state.completed[key]=original;
+ f.api.signedReceipt=async()=>{f.calls.push(['receipt']);return {sha:signedSha,runId:'9',version:'1.0.0',build:'292'}};
+ f.api.tree=async(repo,sha)=>proofTree(sha,sha===signedSha?blob:'2'.repeat(40),sha===changedSha?'3'.repeat(40):blob);
+ return {f,repo,key,original,args:{projects:[project]}};
+}
+test('verified non-payload observation is durable, does not relabel signed receipt, later runtime change archives',async()=>{
+ const {f,repo,key,original,args}=signedFixture();
+ const result=await f.step(args); assert.equal(result.status,'idle');
+ assert.equal(result.observedEquivalents[0].signedSha,signedSha);
+ assert.deepEqual(f.stored.observedMain[key].changedPaths,['README.md']);
+ assert.deepEqual(f.state.completed[key],original);
+ f.calls.length=0;
+ assert.equal((await f.step(args)).status,'idle');
+ assert.ok(!f.calls.some(c=>c[0]==='receipt'));
+ f.heads[repo]=changedSha;
+ assert.equal((await f.step(args)).status,'dispatched');
+ assert.equal(f.state.active.sha,changedSha);
+});
+test('explicit manual archive is not suppressed by equivalence',async()=>{
+ const {f,repo,args}=signedFixture(); await f.step(args);
+ const manual={id:'manual1',repository:repo,task:'manual-dev',at:now};
+ assert.equal((await f.step({...args,manual})).status,'dispatched');
+ assert.equal(f.state.active.key,'manual:manual1');assert.equal(f.state.active.sha,observedSha);
+});
+test('missing, malformed or unavailable receipt/tree evidence archives normally',async()=>{
+ for(const flaw of ['missing','error','truncated','malformed']){
+  const {f,args}=signedFixture();
+  if(flaw==='missing') f.api.signedReceipt=async()=>null;
+  if(flaw==='error') f.api.signedReceipt=async()=>{throw Error('network')};
+  if(flaw==='truncated') f.api.tree=async()=>({truncated:true});
+  if(flaw==='malformed') f.api.signedReceipt=async()=>({sha:signedSha,runId:0});
+  assert.equal((await f.step(args)).status,'dispatched',flaw);
+  assert.equal(f.state.active.sha,observedSha);
+ }
+});
+test('failed durable observation does not admit a job',async()=>{
+ const {f,args}=signedFixture();
+ await assert.rejects(f.step({...args,save:async()=>{throw Error('storage unavailable')}}),/storage unavailable/);
+ assert.ok(!f.calls.some(c=>c[0]==='dispatch'));
 });
