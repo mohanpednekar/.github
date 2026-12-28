@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tick, readConfig, emptyState, canRetry, devReceiptPresent, exactDevGreen, devGates } from './controller.mjs';
+import { tick, readConfig, emptyState, canRetry, devReceiptPresent, exactDevGreen, devGates, devDeferred } from './controller.mjs';
 const config=readConfig(JSON.stringify(['alpha','beta'].map(repo=>({repository:'owner/'+repo,tasks:[
   {id:'dev',workflow:'dev.yml',trigger:'change'},
   {id:'nightly',workflow:'daily.yml',trigger:'daily'},
@@ -575,4 +575,80 @@ test('missing, skipped, ambiguous, stale and newly rerunning exact gates fail cl
   f.api.run=async()=>({...r,run_attempt:2,status:'in_progress'});assert.equal(await f.check(),false);
   f.api.runs=async()=>({total_count:1,workflow_runs:[]});assert.equal(await f.check(),false);
   f.api.runs=async()=>{throw Error('network')};await assert.rejects(f.check(),/network/);
+});
+
+function deferredEvidence(repo='owner/alpha') {
+  const a={repository:repo,workflow:repo.endsWith('sutark')?'testflight.yml':'store-release.yml',
+    queueId:'request-1',sha:'a',key:repo+':dev',slot:'a',runId:10,runAttempt:1};
+  const run={id:10,head_sha:'a',head_branch:'main',repository:{full_name:repo},head_repository:{full_name:repo},
+    event:'workflow_dispatch',display_title:'macq:request-1',run_attempt:1,status:'completed',conclusion:'success'};
+  const job=(name,conclusion,labels)=>({name,run_id:10,head_sha:'a',head_branch:'main',run_attempt:1,
+    status:'completed',conclusion,labels,steps:[]});
+  const sutark=repo.endsWith('sutark');
+  const jobs=[job(sutark?'testflight / plan':'dev-current','success',['ubuntu-latest']),
+    job(sutark?'testflight / dev-deferred':'dev-deferred','success',['ubuntu-latest']),
+    job(sutark?'testflight / upload':'ios','skipped',['macos-26'])];
+  return {a,run,jobs};
+}
+test('explicit final Linux marker requires exact successful terminal grant, skipped archive and no acquired Mac',()=>{
+  for (const repo of ['mohanpednekar/tens','mohanpednekar/sutark']) {
+    const f=deferredEvidence(repo);assert.equal(devDeferred(f.run,f.jobs,f.a),true);
+    f.jobs[2].conclusion='success';assert.throws(()=>devDeferred(f.run,f.jobs,f.a),/Ambiguous/);
+    f.jobs[2].conclusion='skipped';f.jobs[1].run_attempt=2;assert.throws(()=>devDeferred(f.run,f.jobs,f.a),/Ambiguous/);
+    f.jobs[1].run_attempt=1;f.jobs[1].conclusion='skipped';assert.equal(devDeferred(f.run,f.jobs,f.a),false);
+  }
+  const f=deferredEvidence();f.jobs[2].runner_name='Mac';assert.throws(()=>devDeferred(f.run,f.jobs,f.a),/Ambiguous/);
+  f.jobs[2].runner_name=null;f.jobs.pop();assert.throws(()=>devDeferred(f.run,f.jobs,f.a),/Ambiguous/);
+});
+test('explicit deferral never consumes the Dev slot; same SHA retries after bounded cooldown',async()=>{
+  const f=fixture(),projects=[{...config[0],tasks:[config[0].tasks[0]]}];
+  await f.step({projects});
+  const e=deferredEvidence();f.run=e.run;f.jobs=e.jobs;f.api.devReceipt=async()=>false;
+  assert.equal((await f.step({projects})).conclusion,'deferred-before-mac');
+  assert.equal(f.state.active,null);assert.equal(f.state.completed['owner/alpha:dev'],undefined);
+  assert.equal((await f.step({projects})).status,'idle');
+  assert.equal((await f.step({projects,now:now+2*60000})).status,'dispatched');
+  assert.equal(f.state.active.sha,'a');
+});
+test('ambiguous marker or unexpected receipt retains active grant; no duplicate admission',async()=>{
+  const f=fixture(),projects=[{...config[0],tasks:[config[0].tasks[0]]}];await f.step({projects});
+  const e=deferredEvidence();f.run=e.run;f.jobs=e.jobs;
+  await assert.rejects(f.step({projects}),/unexpected receipt/);
+  assert.equal(f.state.active.runId,10);
+  f.api.devReceipt=async()=>false;e.jobs[1].head_sha='other';
+  await assert.rejects(f.step({projects}),/Ambiguous/);
+  assert.equal(f.state.active.runId,10);
+  assert.equal(f.calls.filter(c=>c[0]==='dispatch').length,1);
+});
+
+
+test('native-only SuTark revision with path-filtered Web absent still needs exact CI and CodeQL',async()=>{
+  // Actual native-only commit #251 changed native-tests/native-validation,
+  // README and native-queue.test; Web preview's push paths did not match.
+  // Its exact push CI and CodeQL succeeded; there was no Web preview run.
+  const sha='5aa7b98849233700435c82165e3281dd19af5982',repo='mohanpednekar/sutark';
+  const ids=new Map([[461589360,52231908689],[462143716,52231908796]]);
+  const runs=new Map(),jobs=new Map(),seen=[];
+  assert.deepEqual(devGates[repo].map(g=>g.id),[461589360,462143716]);
+  for(const gate of devGates[repo]){
+    const id=ids.get(gate.id);
+    runs.set(gate.id,{workflow_id:gate.id,id,path:gate.path,event:'push',head_sha:sha,head_branch:'main',
+      repository:{full_name:repo},head_repository:{full_name:repo},created_at:gate.id===461589360?'2026-12-28T05:29:15Z':'2026-12-28T05:29:16Z',
+      run_attempt:1,status:'completed',conclusion:'success'});
+    jobs.set(id,gate.jobs.map(name=>({name,run_id:id,head_sha:sha,head_branch:'main',run_attempt:1,
+      status:'completed',conclusion:'success',labels:['ubuntu-latest']})));
+  }
+  const api={
+    runs:async(_,gate)=>{seen.push(gate.id);return {total_count:runs.size,workflow_runs:[...runs.values()]}},
+    jobs:async(_,id)=>({total_count:jobs.get(id).length,jobs:jobs.get(id)}),
+    run:async(_,id)=>[...runs.values()].find(r=>r.id===id),
+  };
+  assert.equal(await exactDevGreen(repo,'main',sha,api),true);
+  assert.deepEqual(seen,[461589360,462143716]);
+  // Even a red Web run is not native proof. It remains independently
+  // blocking web publication, but does not masquerade as green here.
+  runs.set(465666334,{workflow_id:465666334,event:'push',status:'completed',conclusion:'failure'});
+  assert.equal(await exactDevGreen(repo,'main',sha,api),true);
+  runs.delete(462143716);
+  assert.equal(await exactDevGreen(repo,'main',sha,api),false,'Missing native CodeQL never passes');
 });

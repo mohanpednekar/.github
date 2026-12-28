@@ -104,6 +104,14 @@ on:
         description: Exact centrally admitted workflow_dispatch commit; no supersession after admission
         type: string
         default: ''
+      final-dev-recheck:
+        description: Recheck the exact current automatic Dev grant immediately before the Mac job
+        type: boolean
+        default: false
+      central-queue-id:
+        description: Central queue ID required by final-dev-recheck
+        type: string
+        default: ''
       runner:
         description: macOS runner label for the archive
         type: string
@@ -160,8 +168,10 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
     outputs:
-      upload: ${{ steps.plan.outputs.upload }}
+      upload: ${{ steps.plan.outputs.upload == 'true' && (!inputs.final-dev-recheck || steps.latest.outputs.ship == 'true') }}
+      deferred: ${{ inputs.final-dev-recheck && steps.latest.outputs.ship == 'false' }}
       sha: ${{ steps.plan.outputs.sha }}
       version: ${{ steps.plan.outputs.version }}
     steps:
@@ -213,6 +223,23 @@ jobs:
             exit 1
           fi
           { echo "upload=true"; echo "sha=$head"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+      - name: Recheck automatic Dev grant before requesting the Mac
+        id: latest
+        if: inputs.final-dev-recheck && steps.plan.outputs.upload == 'true'
+        uses: mohanpednekar/.github/actions/mac-dev-preflight@main
+        with:
+          queue-id: ${{ inputs.central-queue-id }}
+          expected-sha: ${{ inputs.pinned-sha }}
+
+  # This exact successful Linux-only marker is the controller's explicit
+  # evidence that an automatic Dev grant deferred without requesting a Mac.
+  dev-deferred:
+    needs: plan
+    if: needs.plan.outputs.deferred == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'Automatic Dev deferred before Mac; no archive or receipt.'
 
   upload:
     needs: plan

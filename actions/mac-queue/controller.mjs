@@ -18,6 +18,7 @@ export function devReceiptPresent(data,runId,sha,now=Date.now()) {
 }
 // This is the current reviewed Linux proof contract for the two registered
 // game repositories. Unknown projects do not silently inherit a weaker gate.
+// Only native Dev proof belongs here; the path-filtered web publication gate is separate.
 // Updating workflow identities/job sets is a reviewed source change, not an
 // automatic trust of a new check name or a PR's untrusted metadata.
 export const devGates = Object.freeze({
@@ -29,8 +30,6 @@ export const devGates = Object.freeze({
   'mohanpednekar/sutark': [
     {id:461589360,path:'.github/workflows/ci.yml',event:'push',jobs:['Puzzle engine tests','Script tests']},
     {id:462143716,path:'.github/workflows/codeql.yml',event:'push',jobs:['Analyze (actions)','Analyze (javascript-typescript)','Analyze (python)']},
-    {id:465666334,path:'.github/workflows/web-preview.yml',event:'push',jobs:['Shared Swift WebAssembly build',
-      'Visible browser preview tests','Nested deployment browser smoke','Assemble verified public beta']},
   ],
 });
 const completeList = (data,key)=>Array.isArray(data?.[key]) && data.total_count===data[key].length;
@@ -69,10 +68,48 @@ export async function exactDevGreen(repo,branch,sha,{runs,jobs,run}) {
   }
   return true;
 }
+// The controller and the caller's last Linux job use the same provider proof.
+export const devEvidenceReader = request => ({
+  runs:(repo,gate,branch,sha)=>request('/repos/'+repo+'/actions/runs?branch='+encodeURIComponent(branch)+
+    '&head_sha='+sha+'&event='+encodeURIComponent(gate.event)+'&per_page=100'),
+  jobs:(repo,id)=>request('/repos/'+repo+'/actions/runs/'+id+'/jobs?filter=latest&per_page=100'),
+  run:(repo,id)=>request('/repos/'+repo+'/actions/runs/'+id),
+});
 const terminal = r => r.status === 'completed';
 const mac = j => (j.labels || []).some(l => /macos|xcode/i.test(l));
 const dropped = j => mac(j) && j.conclusion === 'cancelled' &&
   !j.runner_name && !(j.steps || []).length && j.runnerDropConfirmed===true;
+// A normal run has an absent or skipped marker. A successful explicit marker
+// is trusted only on the exact terminal automatic Dev grant, with no Mac work.
+export function devDeferred(run,jobs,a) {
+  const name=a.repository==='mohanpednekar/sutark'?'testflight / dev-deferred':'dev-deferred';
+  const rows=jobs.filter(j=>j.name===name);
+  if (!rows.length) return false;
+  if (rows.length===1 && rows[0].conclusion==='skipped') return false;
+  const marker=rows[0];
+  const prerequisite=a.repository==='mohanpednekar/sutark'?'testflight / plan':'dev-current';
+  const archive=a.repository==='mohanpednekar/sutark'?'testflight / upload':'ios';
+  const before=jobs.filter(j=>j.name===prerequisite);
+  const upload=jobs.filter(j=>j.name===archive);
+  const skipped=j=>j.conclusion==='skipped' && !j.runner_name && !j.runner_id && !j.steps?.length;
+  const exact=j=>j.run_id===a.runId && j.head_sha===a.sha && j.head_branch==='main';
+  if (rows.length!==1 || run.id!==a.runId || run.head_sha!==a.sha || run.head_branch!=='main' ||
+      run.repository?.full_name!==a.repository || run.head_repository?.full_name!==a.repository ||
+      run.event!=='workflow_dispatch' || run.display_title!=='macq:'+a.queueId ||
+      run.run_attempt!==(a.runAttempt??1) || !terminal(run) || run.conclusion!=='success' ||
+      a.key!==a.repository+':dev' || a.slot!==a.sha || a.manual ||
+      !jobs.every(exact) || marker.run_attempt!==run.run_attempt ||
+      before.length!==1 || before[0].run_attempt!==run.run_attempt ||
+      before[0].status!=='completed' || before[0].conclusion!=='success' ||
+      !before[0].labels?.some(label=>/^ubuntu(?:-|$)/i.test(label)) ||
+      upload.length!==1 || !skipped(upload[0]) ||
+      marker.status!=='completed' || marker.conclusion!=='success' ||
+      !marker.labels?.some(label=>/^ubuntu(?:-|$)/i.test(label)) ||
+      jobs.some(j=>mac(j) && !skipped(j))) {
+    throw new Error('Ambiguous Dev deferral marker; retain durable grant');
+  }
+  return true;
+}
 const realFailure = j => ['failure', 'timed_out', 'startup_failure'].includes(j.conclusion)
   || (j.conclusion === 'cancelled' && !dropped(j));
 // Every Mac job was dropped by GitHub for want of a Mac (or skipped), and nothing really failed.
@@ -173,6 +210,17 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     // a dispatch/rerun is ambiguous, or an actual Mac job ran.
     const admittedProject=projects.find(p=>p.repository===a.repository);
     const admittedTask=admittedProject?.tasks.find(t=>idOf(admittedProject,t)===a.key);
+    if (admittedTask?.trigger==='change' && devDeferred(run,jobs,a)) {
+      if (await api.devReceipt(a.repository,a.runId,a.sha)!==false)
+        throw new Error('Deferred Dev has unexpected receipt; retain durable grant');
+      // Never close the slot: a transient proof outage can recover on this
+      // exact SHA. A short cooldown avoids dispatch churn during that outage.
+      state.cooldowns??={};
+      state.cooldowns[a.key]={slot:a.slot,until:now+2*60000};
+      state.active=null;
+      await save(state);
+      return {status:'finished',runId:a.runId,conclusion:'deferred-before-mac'};
+    }
     if (run.conclusion!=='success' && onlyMissedMac(jobs) &&
         ['daily','weekly'].includes(admittedTask?.trigger)) {
       let waitingBuild=false;

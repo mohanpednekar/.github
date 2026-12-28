@@ -73,7 +73,9 @@ unassigned Mac job can retry on the same run (bounded); a terminal daily/weekly 
 A real daily result (including failure) consumes its scheduled UTC day, regardless of later Dev uploads. The next scheduled day pins the newest confirmed signed receipt; failed validation never replaces the previous verified Nightly. A changed main commit may revalidate a failed weekly review; successful slots are not repeated. The Linux coordinator polls a live chain every minute for up to 25 minutes per run, then leaves its durable grant intact for the next wake. Builds (`change` tasks) are admitted first, then manual requests, checks more than 12 hours late and on-time checks. A daily/weekly check a full day late goes ahead of builds, so it cannot starve. After terminal deferral, one waiting build is admitted before ordinary fairness resumes.
 
 Automatic Dev grants require exact successful Linux proof of the **current main** revision:
-TENS CI and default CodeQL, SuTark CI, CodeQL and Web preview. The reviewed workflow
+TENS CI and default CodeQL, SuTark CI and CodeQL. Web preview is separately path-filtered
+and remains required by web publication, not native admission; an absent or failed web
+run is never represented as green. The reviewed workflow
 identities and required Linux jobs are pinned in `actions/mac-queue/controller.mjs`; a
 missing, skipped, red, pending or unverifiable gate delays that repository but does not
 block a different green build. New registered projects need their own reviewed proof
@@ -84,15 +86,14 @@ grant rather than retrying an obsolete or unverified revision. No nonterminal ru
 actual Mac result, completed receipt, manual request or daily slot is cancelled or
 rewritten. This scheduling proof is not the signing or distribution proof.
 
-A main move after dispatch is a separate caller-level boundary: the existing exact
-admission guard rejects dispatch/attempt mismatches. The reusable upload also accepts
-explicit pinned release requests, so do not change its pinned-SHA behavior globally.
-Follow up in each game caller with a Linux check immediately before the **automatic
-Dev-only** Mac job, rechecking current main/exact Linux gates after its own preflight;
-if superseded, skip the Mac/archive, emit an explicit stale outcome with no receipt,
-and let the controller select anew. Manual pinned releases and already acquired
-native runs must remain untouched. Once a Mac job is queued, this controller will
-not cancel it based on potentially racing runner metadata.
+The caller's last Linux archive prerequisite can use `actions/mac-dev-preflight`
+to re-read the exact active grant, current main and the same Linux proof immediately
+before the automatic Mac upload job. Manual pinned grants bypass supersession.
+A successful `dev-deferred` marker plus exact skipped archive/no acquired Mac
+and no receipt leaves the automatic slot due; the two-minute cooldown applies
+only to that SHA. An ambiguous marker retains the durable grant. Already acquired
+native runs and distribution-only recovery of an accepted receipt are not interrupted.
+Once a Mac job is queued, the controller does not cancel it based on racing runner metadata.
 
 Screenshots are on demand for relevant visual changes, real regressions or release
 assets/evidence, not routine per-Dev-build tours. Keep the manual screenshot tasks
