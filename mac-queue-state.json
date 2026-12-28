@@ -6,9 +6,8 @@
     "key": "mohanpednekar/sutark:dev",
     "slot": "eef1190b7302893666fea5034335dc401fa754fe",
     "sha": "eef1190b7302893666fea5034335dc401fa754fe",
-    "runAttempt": 1,
-    "runId": 52315147732,
-    "retryAttempt": 2
+    "runAttempt": 2,
+    "runId": 52315147732
   },
   "completed": {
     "mohanpednekar/logiverse:dev": {
