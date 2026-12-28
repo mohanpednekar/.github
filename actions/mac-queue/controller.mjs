@@ -2,6 +2,20 @@
 // No signing secrets leave the application repositories.
 import { randomUUID } from 'node:crypto';
 
+// Artifact existence is scheduling evidence only. The consumer downloads
+// and validates the receipt contents before any Mac or promotion.
+export function devReceiptPresent(data,runId,sha,now=Date.now()) {
+  if (!Array.isArray(data?.artifacts) || data.total_count!==data.artifacts.length)
+    throw new Error('Cannot verify complete Dev receipt metadata');
+  const live=data.artifacts.filter(a=>a.name==='dev-receipt' && a.expired===false);
+  if (live.length>1) throw new Error('Ambiguous Dev receipt metadata');
+  if (!live.length) return false;
+  const a=live[0];
+  if (String(a.workflow_run?.id)!==String(runId) || a.workflow_run?.head_sha!==sha ||
+      a.workflow_run?.head_branch!=='main' || !Number.isFinite(Date.parse(a.expires_at)))
+    throw new Error('Mismatched Dev receipt metadata');
+  return Date.parse(a.expires_at)>now;
+}
 const terminal = r => r.status === 'completed';
 const mac = j => (j.labels || []).some(l => /macos|xcode/i.test(l));
 const dropped = j => mac(j) && j.conclusion === 'cancelled' &&
@@ -44,6 +58,14 @@ export const emptyState = (now=Date.now()) => ({active:null, completed:{}, manua
 const day = n => Math.floor(n / 86400000);
 const week = n => Math.floor((day(n) + 3) / 7); // UTC week starts Monday
 const idOf = (p,t) => p.repository + ':' + t.id;
+// Share the exact build-eligibility rule with terminal deferral. This
+// reader never changes completed history or releases an admitted grant.
+async function changeDue(p,t,sha,state,api) {
+  const last=state.completed[idOf(p,t)];
+  if (last?.slot!==sha) return true;
+  if (last.conclusion!=='failure' || last.checked || !last.runId) return false;
+  return onlyMissedMac(await api.jobs(p.repository,last.runId));
+}
 // Polling steps never select another item while the admitted child is not terminal.
 export async function tick({state, projects, api, save, now=Date.now(), manual, uuid=randomUUID}) {
   if (manual) {
@@ -70,6 +92,9 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       return {status:'retry-uncertain',runId:a.runId};
     if (a.retryAttempt) { a.runAttempt=a.retryAttempt; delete a.retryAttempt; await save(state); }
     if (!terminal(run)) return {status:'active',runId:a.runId};
+    // Unexpected terminal attempt metadata cannot release the durable lease.
+    // Only the exact currently admitted attempt is ours to finalize.
+    if (run.run_attempt!==(a.runAttempt??1)) return {status:'retry-uncertain',runId:a.runId};
     const jobs=await api.jobs(a.repository,a.runId);
     // A main-branch move between selection and dispatch is rejected by the Linux guard.
     // No Mac ran, so a daily/weekly slot is still due (and a manual request is restored).
@@ -94,7 +119,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
         if (!builds.length) continue;
         const head=await api.head(p.repository,p.branch);
         if (typeof head!=='string' || !head) throw new Error('Cannot verify pending Dev HEAD');
-        if (builds.some(t=>state.completed[idOf(p,t)]?.slot!==head)) waitingBuild=true;
+        for (const t of builds) if (await changeDue(p,t,head,state,api)) waitingBuild=true;
       }
       if (waitingBuild) {
         // This is one *terminal* defer, not cancellation or a completed
@@ -123,7 +148,9 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       await save(state);
       return {status:'finished',runId:a.runId,conclusion:'no-mac'};
     }
-    state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion};
+    const receipt=admittedTask?.trigger==='change' && run.conclusion==='success'
+      ? {devReceipt:await api.devReceipt(a.repository,a.runId,a.sha)} : {};
+    state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion,...receipt};
     state.active=null;
     await save(state);
     // Report this exact outcome before looking at other work on the next tick.
@@ -153,8 +180,24 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       // on that newer build, the same day or later, ahead of other non-build work. Decided
       // from recorded outcomes only, so any failed daily is covered, with no special cases.
       const builds=p.tasks.filter(o=>o.trigger==='change');
-      const newerBuild=t.trigger==='daily' && last?.conclusion==='failure' &&
-        builds.some(o=>{const done=state.completed[idOf(p,o)];return done?.conclusion==='success' && done.at>last.at;});
+      let newerBuild=false;
+      if (t.trigger==='daily' && last?.conclusion==='failure') {
+        for (const build of builds) {
+          const done=state.completed[idOf(p,build)];
+          if (done?.conclusion!=='success' || done.at<=last.at || !done.runId || done.devReceipt===false) continue;
+          // Older controller states did not store receipt evidence. Verify
+          // the exact completed run, including previously unknown records;
+          // recheck metadata so expired artifacts cannot become eligible.
+          let sha=done.sha;
+          if (!sha) {
+            const actual=await api.run(p.repository,done.runId);
+            if (!terminal(actual) || actual.conclusion!=='success') continue;
+            sha=actual.head_sha;
+          }
+          if (!sha) throw new Error('Cannot verify newer Dev source');
+          if (await api.devReceipt(p.repository,done.runId,sha)) { newerBuild=true; break; }
+        }
+      }
       // A failed daily against the same signed build is not a useful retry
       // merely because UTC midnight has passed. The consumer still verifies
       // and pins the actual newest Dev receipt before touching a Mac.
@@ -169,8 +212,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
           // annotation reads recorded those as failures). Look once: if nothing on a Mac ran and
           // failed, it goes back in line for a fresh run; a real failure stays final.
           if (last.checked || !last.runId) continue;
-          const jobs=await api.jobs(p.repository,last.runId);
-          if (!onlyMissedMac(jobs)) { last.checked=true; await save(state); continue; }
+          if (!await changeDue(p,t,sha,state,api)) { last.checked=true; await save(state); continue; }
         } else if (t.trigger==='daily' && builds.length) {
           // It validates the newest uploaded build, so only a newer green build is worth a retry.
           if (!newerBuild) continue;
