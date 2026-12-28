@@ -84,15 +84,14 @@ grant rather than retrying an obsolete or unverified revision. No nonterminal ru
 actual Mac result, completed receipt, manual request or daily slot is cancelled or
 rewritten. This scheduling proof is not the signing or distribution proof.
 
-A main move after dispatch is a separate caller-level boundary: the existing exact
-admission guard rejects dispatch/attempt mismatches. The reusable upload also accepts
-explicit pinned release requests, so do not change its pinned-SHA behavior globally.
-Follow up in each game caller with a Linux check immediately before the **automatic
-Dev-only** Mac job, rechecking current main/exact Linux gates after its own preflight;
-if superseded, skip the Mac/archive, emit an explicit stale outcome with no receipt,
-and let the controller select anew. Manual pinned releases and already acquired
-native runs must remain untouched. Once a Mac job is queued, this controller will
-not cancel it based on potentially racing runner metadata.
+The caller's last Linux archive prerequisite can use `actions/mac-dev-preflight`
+to re-read the exact active grant, current main and the same Linux proof immediately
+before the automatic Mac upload job. Manual pinned grants bypass supersession.
+A successful `dev-deferred` marker plus exact skipped archive/no acquired Mac
+and no receipt leaves the automatic slot due; the two-minute cooldown applies
+only to that SHA. An ambiguous marker retains the durable grant. Already acquired
+native runs and distribution-only recovery of an accepted receipt are not interrupted.
+Once a Mac job is queued, the controller does not cancel it based on racing runner metadata.
 
 Screenshots are on demand for relevant visual changes, real regressions or release
 assets/evidence, not routine per-Dev-build tours. Keep the manual screenshot tasks

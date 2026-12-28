@@ -1,4 +1,4 @@
-import { tick, readConfig, emptyState, drain, shouldRelay, devReceiptPresent, exactDevGreen } from './controller.mjs';
+import { tick, readConfig, emptyState, drain, shouldRelay, devReceiptPresent, exactDevGreen, devEvidenceReader } from './controller.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
@@ -26,14 +26,7 @@ const api={
   run: (repo,id)=>remote(runPath(repo,id)),
   green: async(repo,branch,sha)=>{
     try {
-      return await exactDevGreen(repo,branch,sha,{
-        runs:(repo,gate,branch,sha)=>remote('/repos/'+repo+'/actions/runs?branch='+encodeURIComponent(branch)+
-          '&head_sha='+sha+'&event='+encodeURIComponent(gate.event)+'&per_page=100'),
-        // Latest execution of each required job can include a previous
-        // successful attempt after GitHub's rerun-failed-jobs operation.
-        jobs:(repo,id)=>remote(runPath(repo,id)+'/jobs?filter=latest&per_page=100'),
-        run:(repo,id)=>remote(runPath(repo,id)),
-      });
+      return await exactDevGreen(repo,branch,sha,devEvidenceReader(remote));
     } catch (e) {
       // Read-only provider uncertainty defers this repository, not another's
       // verified green build. No credential values are ever logged.
