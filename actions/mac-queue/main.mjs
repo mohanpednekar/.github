@@ -1,4 +1,4 @@
-import { tick, readConfig, emptyState, drain, shouldRelay, devReceiptPresent } from './controller.mjs';
+import { tick, readConfig, emptyState, drain, shouldRelay, devReceiptPresent, exactDevGreen } from './controller.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
@@ -24,6 +24,23 @@ const runPath=(repo,id)=>'/repos/'+repo+'/actions/runs/'+id;
 const api={
   head: async(repo,branch)=>(await remote('/repos/'+repo+'/commits/'+encodeURIComponent(branch))).sha,
   run: (repo,id)=>remote(runPath(repo,id)),
+  green: async(repo,branch,sha)=>{
+    try {
+      return await exactDevGreen(repo,branch,sha,{
+        runs:(repo,gate,branch,sha)=>remote('/repos/'+repo+'/actions/runs?branch='+encodeURIComponent(branch)+
+          '&head_sha='+sha+'&event='+encodeURIComponent(gate.event)+'&per_page=100'),
+        // Latest execution of each required job can include a previous
+        // successful attempt after GitHub's rerun-failed-jobs operation.
+        jobs:(repo,id)=>remote(runPath(repo,id)+'/jobs?filter=latest&per_page=100'),
+        run:(repo,id)=>remote(runPath(repo,id)),
+      });
+    } catch (e) {
+      // Read-only provider uncertainty defers this repository, not another's
+      // verified green build. No credential values are ever logged.
+      console.warn('Dev proof unavailable for '+repo+': '+e.message);
+      return false;
+    }
+  },
   devReceipt: async(repo,id,sha)=>devReceiptPresent(
     await remote(runPath(repo,id)+'/artifacts?name=dev-receipt&per_page=100'),id,sha),
   jobs: async(repo,id)=>{

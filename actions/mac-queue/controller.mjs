@@ -16,6 +16,59 @@ export function devReceiptPresent(data,runId,sha,now=Date.now()) {
     throw new Error('Mismatched Dev receipt metadata');
   return Date.parse(a.expires_at)>now;
 }
+// This is the current reviewed Linux proof contract for the two registered
+// game repositories. Unknown projects do not silently inherit a weaker gate.
+// Updating workflow identities/job sets is a reviewed source change, not an
+// automatic trust of a new check name or a PR's untrusted metadata.
+export const devGates = Object.freeze({
+  'mohanpednekar/tens': [
+    {id:303675744,path:'.github/workflows/ci.yml',event:'push',jobs:['test']},
+    {id:303309088,path:'dynamic/github-code-scanning/codeql',event:'dynamic',
+      jobs:['Analyze (actions)','Analyze (c-cpp)','Analyze (java-kotlin)','Analyze (javascript-typescript)','Analyze (ruby)']},
+  ],
+  'mohanpednekar/sutark': [
+    {id:461589360,path:'.github/workflows/ci.yml',event:'push',jobs:['Puzzle engine tests','Script tests']},
+    {id:462143716,path:'.github/workflows/codeql.yml',event:'push',jobs:['Analyze (actions)','Analyze (javascript-typescript)','Analyze (python)']},
+    {id:465666334,path:'.github/workflows/web-preview.yml',event:'push',jobs:['Shared Swift WebAssembly build',
+      'Visible browser preview tests','Nested deployment browser smoke','Assemble verified public beta']},
+  ],
+});
+const completeList = (data,key)=>Array.isArray(data?.[key]) && data.total_count===data[key].length;
+const exactRun = (r,repo,branch,sha,gate)=>r?.workflow_id===gate.id && r.path===gate.path &&
+  r.event===gate.event && r.head_sha===sha && r.head_branch===branch &&
+  r.repository?.full_name===repo && r.head_repository?.full_name===repo &&
+  Number.isSafeInteger(r.id) && r.id>0 && Number.isSafeInteger(r.run_attempt) && r.run_attempt>0;
+const greenRun = r=>r.status==='completed' && r.conclusion==='success';
+// Run and required-job checks are strictly exact, complete and latest. A
+// newer pending/rerun or unknown provider is never replaced by old success.
+export async function exactDevGreen(repo,branch,sha,{runs,jobs,run}) {
+  const gates=devGates[repo];
+  if (!gates || branch!=='main' || !/^[a-f0-9]{40}$/.test(sha)) return false;
+  for (const gate of gates) {
+    const list=await runs(repo,gate,branch,sha);
+    if (!completeList(list,'workflow_runs')) return false;
+    const matching=list.workflow_runs.filter(r=>r.workflow_id===gate.id && r.event===gate.event);
+    if (!matching.length || matching.some(r=>!exactRun(r,repo,branch,sha,gate) ||
+        !Number.isFinite(Date.parse(r.created_at)))) return false;
+    const latest=matching.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||b.id-a.id)[0];
+    if (!greenRun(latest)) return false;
+    const result=await jobs(repo,latest.id,latest.run_attempt);
+    if (!completeList(result,'jobs') || result.jobs.some(j=>j.run_id!==latest.id ||
+        j.head_sha!==sha || j.head_branch!==branch || !Number.isSafeInteger(j.run_attempt) ||
+        j.run_attempt<1 || j.run_attempt>latest.run_attempt)) return false;
+    if (!gate.jobs.every(name=>{
+      const required=result.jobs.filter(j=>j.name===name);
+      return required.length===1 && greenRun(required[0]) &&
+        required[0].labels?.some(label=>/^ubuntu(?:-|$)/i.test(label));
+    })) return false;
+    // A rerun may have begun during the job read. Never use a prior attempt's
+    // success as evidence for the new attempt.
+    const current=await run(repo,latest.id);
+    if (!exactRun(current,repo,branch,sha,gate) || current.id!==latest.id ||
+        current.run_attempt!==latest.run_attempt || !greenRun(current)) return false;
+  }
+  return true;
+}
 const terminal = r => r.status === 'completed';
 const mac = j => (j.labels || []).some(l => /macos|xcode/i.test(l));
 const dropped = j => mac(j) && j.conclusion === 'cancelled' &&
@@ -70,6 +123,11 @@ async function changeDue(p,t,sha,state,api,now) {
   if (last.conclusion!=='failure' || last.checked || !last.runId) return false;
   return onlyMissedMac(await api.jobs(p.repository,last.runId));
 }
+// An unavailable gate is not eligible. It must not starve other projects.
+async function greenChange(p,sha,api) {
+  try { return await api.green(p.repository,p.branch,sha)===true; }
+  catch { return false; }
+}
 // Polling steps never select another item while the admitted child is not terminal.
 export async function tick({state, projects, api, save, now=Date.now(), manual, uuid=randomUUID}) {
   if (manual) {
@@ -123,7 +181,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
         if (!builds.length) continue;
         const head=await api.head(p.repository,p.branch);
         if (typeof head!=='string' || !head) throw new Error('Cannot verify pending Dev HEAD');
-        for (const t of builds) if (await changeDue(p,t,head,state,api,now)) waitingBuild=true;
+        for (const t of builds) if (await changeDue(p,t,head,state,api,now) && await greenChange(p,head,api)) waitingBuild=true;
       }
       if (waitingBuild) {
         // This is one *terminal* defer, not cancellation or a completed
@@ -132,6 +190,20 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
         state.active=null;
         await save(state);
         return {status:'finished',runId:a.runId,conclusion:'deferred-for-dev'};
+      }
+    }
+    // Only a terminal, confirmed never-acquired automatic Dev can be
+    // superseded. Active runs and every real Mac step remain untouched.
+    if (admittedTask?.trigger==='change' && run.conclusion!=='success' && onlyMissedMac(jobs)) {
+      const head=await api.head(admittedProject.repository,admittedProject.branch);
+      if (typeof head!=='string' || !head) throw new Error('Cannot verify current Dev HEAD');
+      const green=await greenChange(admittedProject,head,api);
+      const current=await api.head(admittedProject.repository,admittedProject.branch);
+      if (head!==a.sha || !green || current!==head) {
+        state.active=null;
+        await save(state);
+        return {status:'finished',runId:a.runId,conclusion:head!==a.sha && green && current===head
+          ? 'superseded-before-retry' : 'deferred-for-current-green'};
       }
     }
     if (run.run_attempt === (a.runAttempt??1) && canRetry(run,jobs)) {
@@ -202,6 +274,9 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
           if (!previous || previous===sha) continue;
         }
       }
+      // No automatic Dev grant until this exact latest main revision has
+      // passed all its registered Linux CI/security checks.
+      if (t.trigger==='change' && !await greenChange(p,sha,api)) continue;
       // Builds go first: nothing else on the Mac may hold back a TestFlight build (Mohan,
       // 2026-12-23: "No amount of parallel work should eternally hold back testflight").
       // Then manual requests, overdue checks and on-time checks.
@@ -224,7 +299,19 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
   const preferBuild=state.buildTurn===true && candidates.some(c=>c.t.trigger==='change');
   candidates.sort((a,b)=>(preferBuild?Number(b.t.trigger==='change')-Number(a.t.trigger==='change'):0)||
     a.priority-b.priority||a.age-b.age||a.key.localeCompare(b.key));
-  const next=candidates[0]; if (!next) return {status:'idle'};
+  // Recheck the evidence and HEAD immediately before a grant. A revision
+  // superseded during preflight is never dispatched; the other repo can
+  // still progress. The consumer's existing exact-SHA admission guard
+  // remains the final protection against a move during dispatch itself.
+  let next;
+  for (const candidate of candidates) {
+    if (candidate.t.trigger==='change') {
+      const {p,sha}=candidate;
+      if (!await greenChange(p,sha,api) || await api.head(p.repository,p.branch)!==sha) continue;
+    }
+    next=candidate; break;
+  }
+  if (!next) return {status:'idle'};
   const {p,t,sha,key,slot}=next;
   const queueId=uuid();
   delete state.buildTurn;
