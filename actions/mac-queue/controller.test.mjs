@@ -443,11 +443,20 @@ test('a skipped successful Dev workflow never unlocks a stale failed daily retry
   await f.step(args);
   assert.equal(f.state.completed['owner/alpha:dev'].devReceipt,false);
   assert.equal((await f.step(args)).status,'idle');
-  // Historical successful record without receipt evidence must be read
-  // (not presumed signed), including its immutable run/source.
-  delete f.state.completed['owner/alpha:dev'].devReceipt;
-  assert.equal((await f.step(args)).status,'idle');
+  // A lagging API may reveal an immutable receipt later. A negative
+  // observation at completion is never cached as permanent ineligibility.
   f.api.devReceipt=async(repo,id,sha)=>{assert.equal(id,10);assert.equal(sha,'a');return true;};
+  assert.equal((await f.step(args)).status,'dispatched');
+  assert.equal(f.state.active.key,'owner/alpha:nightly');
+});
+
+test('historical green Dev without receipt marker is verified, not presumed signed',async()=>{
+  const f=fixture(),args={projects:[{...config[0],tasks:config[0].tasks.slice(0,2)}]};
+  f.state.completed['owner/alpha:nightly']={slot:String(Math.floor(now/86400000)),sha:'old',at:now-60000,conclusion:'failure'};
+  f.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now,runId:9,conclusion:'success'};
+  f.api.devReceipt=async(repo,id,sha)=>{assert.equal(id,9);assert.equal(sha,'a');return false;};
+  assert.equal((await f.step(args)).status,'idle');
+  f.api.devReceipt=async()=>true;
   assert.equal((await f.step(args)).status,'dispatched');
   assert.equal(f.state.active.key,'owner/alpha:nightly');
 });

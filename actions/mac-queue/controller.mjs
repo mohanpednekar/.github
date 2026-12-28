@@ -184,10 +184,11 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       if (t.trigger==='daily' && last?.conclusion==='failure') {
         for (const build of builds) {
           const done=state.completed[idOf(p,build)];
-          if (done?.conclusion!=='success' || done.at<=last.at || !done.runId || done.devReceipt===false) continue;
+          if (done?.conclusion!=='success' || done.at<=last.at || !done.runId) continue;
           // Older controller states did not store receipt evidence. Verify
           // the exact completed run, including previously unknown records;
-          // recheck metadata so expired artifacts cannot become eligible.
+          // recheck metadata: eventually consistent negative results are
+          // not permanent, and expired artifacts cannot become eligible.
           let sha=done.sha;
           if (!sha) {
             const actual=await api.run(p.repository,done.runId);
