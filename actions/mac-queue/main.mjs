@@ -1,4 +1,4 @@
-import { tick, readConfig, emptyState, drain, shouldRelay } from './controller.mjs';
+import { tick, readConfig, emptyState, drain, shouldRelay, devReceiptPresent } from './controller.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
@@ -24,6 +24,8 @@ const runPath=(repo,id)=>'/repos/'+repo+'/actions/runs/'+id;
 const api={
   head: async(repo,branch)=>(await remote('/repos/'+repo+'/commits/'+encodeURIComponent(branch))).sha,
   run: (repo,id)=>remote(runPath(repo,id)),
+  devReceipt: async(repo,id,sha)=>devReceiptPresent(
+    await remote(runPath(repo,id)+'/artifacts?name=dev-receipt&per_page=100'),id,sha),
   jobs: async(repo,id)=>{
     const jobs=[];
     for(let page=1;;page++) {
