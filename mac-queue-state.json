@@ -1,14 +1,5 @@
 {
-  "active": {
-    "repository": "mohanpednekar/tens",
-    "workflow": "store-release.yml",
-    "queueId": "227cb85e-d7dc-4ea3-9bce-0dcb0f1b5555",
-    "key": "mohanpednekar/tens:dev",
-    "slot": "efdceddfd590b10611997e72340c60b122ddb03d",
-    "sha": "efdceddfd590b10611997e72340c60b122ddb03d",
-    "runAttempt": 2,
-    "runId": 52240354768
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "5aa7b98849233700435c82165e3281dd19af5982",
@@ -25,11 +16,12 @@
       "conclusion": "failure"
     },
     "mohanpednekar/tens:dev": {
-      "slot": "185d698b71bc4eb04c58e07b1e393327d91573bd",
-      "sha": "185d698b71bc4eb04c58e07b1e393327d91573bd",
-      "at": 1798315924678,
-      "runId": 51999776072,
-      "conclusion": "success"
+      "slot": "efdceddfd590b10611997e72340c60b122ddb03d",
+      "sha": "efdceddfd590b10611997e72340c60b122ddb03d",
+      "at": 1798441672388,
+      "runId": 52240354768,
+      "conclusion": "success",
+      "devReceipt": true
     },
     "mohanpednekar/logiverse:nightly": {
       "slot": "20815",
