@@ -6,9 +6,8 @@
     "key": "mohanpednekar/logiverse:nightly",
     "slot": "20815",
     "sha": "16bf07eb4a5937d6e37d558e5dc8619d797e7fc8",
-    "runAttempt": 1,
-    "runId": 52193321894,
-    "retryAttempt": 2
+    "runAttempt": 2,
+    "runId": 52193321894
   },
   "completed": {
     "mohanpednekar/logiverse:dev": {
