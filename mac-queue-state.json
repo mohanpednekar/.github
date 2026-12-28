@@ -20,7 +20,8 @@
       "sha": "dba0bdecef1c6914f682efbfad45412bcfab557e",
       "at": 1798448479072,
       "runId": 52260860924,
-      "conclusion": "failure"
+      "conclusion": "failure",
+      "checked": true
     },
     "mohanpednekar/logiverse:nightly": {
       "slot": "20815",
