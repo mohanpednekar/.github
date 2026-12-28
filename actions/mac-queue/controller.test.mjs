@@ -652,3 +652,28 @@ test('native-only SuTark revision with path-filtered Web absent still needs exac
   runs.delete(462143716);
   assert.equal(await exactDevGreen(repo,'main',sha,api),false,'Missing native CodeQL never passes');
 });
+
+
+test('ten main advances cannot change an acquired Dev grant or its exact distribution receipt',async()=>{
+  const f=fixture(),projects=config.map(p=>({...p,tasks:[p.tasks[0]]}));
+  assert.equal((await f.step({projects})).status,'dispatched');
+  const grant=structuredClone(f.state.active);
+  f.calls.length=0;
+  for(let i=1;i<=10;i++){
+    f.heads['owner/alpha']='a'+i;
+    assert.equal((await f.step({projects})).status,'active');
+    assert.deepEqual(f.state.active,grant);
+  }
+  assert.deepEqual(f.calls,Array.from({length:10},()=>['run','owner/alpha',10]));
+  f.api.devReceipt=async(repo,id,sha)=>{
+    assert.equal(repo,grant.repository);assert.equal(id,grant.runId);assert.equal(sha,grant.sha);
+    return true;
+  };
+  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:grant.sha};
+  f.jobs=[{labels:['macos-26'],name:'upload',runner_name:'Mac',conclusion:'success'}];
+  assert.equal((await f.step({projects})).conclusion,'success');
+  assert.equal(f.state.completed[grant.key].sha,grant.sha);
+  assert.equal(f.state.completed[grant.key].devReceipt,true);
+  assert.equal((await f.step({projects})).status,'dispatched');
+  assert.equal(f.state.active.repository,'owner/beta');
+});
