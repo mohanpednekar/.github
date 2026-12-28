@@ -58,10 +58,14 @@ export const emptyState = (now=Date.now()) => ({active:null, completed:{}, manua
 const day = n => Math.floor(n / 86400000);
 const week = n => Math.floor((day(n) + 3) / 7); // UTC week starts Monday
 const idOf = (p,t) => p.repository + ':' + t.id;
+const coolingDown = (state,key,slot,now) => state.cooldowns?.[key]?.slot===slot &&
+  Number.isFinite(state.cooldowns[key].until) && now<state.cooldowns[key].until;
 // Share the exact build-eligibility rule with terminal deferral. This
 // reader never changes completed history or releases an admitted grant.
-async function changeDue(p,t,sha,state,api) {
-  const last=state.completed[idOf(p,t)];
+async function changeDue(p,t,sha,state,api,now) {
+  const key=idOf(p,t);
+  if (coolingDown(state,key,sha,now)) return false;
+  const last=state.completed[key];
   if (last?.slot!==sha) return true;
   if (last.conclusion!=='failure' || last.checked || !last.runId) return false;
   return onlyMissedMac(await api.jobs(p.repository,last.runId));
@@ -119,7 +123,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
         if (!builds.length) continue;
         const head=await api.head(p.repository,p.branch);
         if (typeof head!=='string' || !head) throw new Error('Cannot verify pending Dev HEAD');
-        for (const t of builds) if (await changeDue(p,t,head,state,api)) waitingBuild=true;
+        for (const t of builds) if (await changeDue(p,t,head,state,api,now)) waitingBuild=true;
       }
       if (waitingBuild) {
         // This is one *terminal* defer, not cancellation or a completed
@@ -144,6 +148,10 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     // Mac shortage can't leave the newest build unbuilt until the next commit.
     if (run.conclusion !== 'success' && onlyMissedMac(jobs)) {
       if (a.manual) state.manual.unshift(a.manual);
+      // Bounded backoff after exhausted acquisition retries. A new change
+      // SHA or daily window stays independently eligible.
+      state.cooldowns??={};
+      state.cooldowns[a.key]={slot:a.slot,until:now+15*60000};
       state.active=null;
       await save(state);
       return {status:'finished',runId:a.runId,conclusion:'no-mac'};
@@ -151,6 +159,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     const receipt=admittedTask?.trigger==='change' && run.conclusion==='success'
       ? {devReceipt:await api.devReceipt(a.repository,a.runId,a.sha)} : {};
     state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion,...receipt};
+    if (state.cooldowns) delete state.cooldowns[a.key];
     state.active=null;
     await save(state);
     // Report this exact outcome before looking at other work on the next tick.
@@ -169,62 +178,33 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       const key=idOf(p,t);
       if (t.trigger==='manual') {
         for (const m of state.manual.filter(m=>m.repository===p.repository && m.task===t.id)) {
-          candidates.push({p,t,sha,key:'manual:'+m.id,slot:m.id,manual:m,priority:1.2,age:m.at});
+          if (!coolingDown(state,'manual:'+m.id,m.id,now)) candidates.push({p,t,sha,key:'manual:'+m.id,slot:m.id,manual:m,priority:1.2,age:m.at});
         }
         continue;
       }
       const slot=t.trigger==='change'?sha:t.trigger==='daily'?String(day(now)):String(week(now));
       const last=state.completed[key];
-      // A daily validation that failed takes the next green build whenever it comes: once a
-      // build task of the same project has succeeded since the failure, the daily runs again
-      // on that newer build, the same day or later, ahead of other non-build work. Decided
-      // from recorded outcomes only, so any failed daily is covered, with no special cases.
-      const builds=p.tasks.filter(o=>o.trigger==='change');
-      let newerBuild=false;
-      if (t.trigger==='daily' && last?.conclusion==='failure') {
-        for (const build of builds) {
-          const done=state.completed[idOf(p,build)];
-          if (done?.conclusion!=='success' || done.at<=last.at || !done.runId) continue;
-          // Older controller states did not store receipt evidence. Verify
-          // the exact completed run, including previously unknown records;
-          // recheck metadata: eventually consistent negative results are
-          // not permanent, and expired artifacts cannot become eligible.
-          let sha=done.sha;
-          if (!sha) {
-            const actual=await api.run(p.repository,done.runId);
-            if (!terminal(actual) || actual.conclusion!=='success') continue;
-            sha=actual.head_sha;
-          }
-          if (!sha) throw new Error('Cannot verify newer Dev source');
-          if (await api.devReceipt(p.repository,done.runId,sha)) { newerBuild=true; break; }
-        }
-      }
-      // A failed daily against the same signed build is not a useful retry
-      // merely because UTC midnight has passed. The consumer still verifies
-      // and pins the actual newest Dev receipt before touching a Mac.
-      if (t.trigger==='daily' && builds.length && last?.conclusion==='failure' && !newerBuild) continue;
+      if (coolingDown(state,key,slot,now)) continue;
+      // A terminal real failure keeps the previous verified Nightly.
+      // Any new Dev during the same UTC daily slot does not reopen it.
+      // Confirmed no-runner/stale admission above leaves the slot due.
+      // Next UTC day the consumer pins the newest confirmed receipt and
+      // skips an already-promoted exact build without requesting a Mac.
+      if (t.trigger==='daily' && last && /^\d+$/.test(String(last.slot)) && Number(last.slot)>=Number(slot)) continue;
       if (last?.slot===slot) {
-        // A real failure is terminal for that SHA. A reviewed fix on a later
-        // main SHA may re-attempt the same daily/weekly validation slot; don't
-        // blindly repeat failed or successful runs. Older state lacks sha.
-        if (last.conclusion!=='failure') continue;
+        if (last.conclusion!=='failure' || t.trigger==='daily') continue;
         if (t.trigger==='change') {
-          // A build recorded as failed may only have missed a Mac (older controllers and refused
-          // annotation reads recorded those as failures). Look once: if nothing on a Mac ran and
-          // failed, it goes back in line for a fresh run; a real failure stays final.
           if (last.checked || !last.runId) continue;
-          if (!await changeDue(p,t,sha,state,api)) { last.checked=true; await save(state); continue; }
-        } else if (t.trigger==='daily' && builds.length) {
-          // It validates the newest uploaded build, so only a newer green build is worth a retry.
-          if (!newerBuild) continue;
+          if (!await changeDue(p,t,sha,state,api,now)) { last.checked=true; await save(state); continue; }
         } else {
+          // The weekly review repair policy is unchanged.
           const previous=last.sha || (last.runId ? (await api.run(p.repository,last.runId)).head_sha : null);
           if (!previous || previous===sha) continue;
         }
       }
       // Builds go first: nothing else on the Mac may hold back a TestFlight build (Mohan,
       // 2026-12-23: "No amount of parallel work should eternally hold back testflight").
-      // Then manual requests, overdue checks, a failed daily's retry, and on-time checks.
+      // Then manual requests, overdue checks and on-time checks.
       // A daily/weekly check still cannot starve in a constant stream of commits: once a
       // full day late it goes ahead of builds, once.
       // Age from the first missed slot rather than today's midnight; a
@@ -234,7 +214,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
         ? Math.min(day(now),Number(last.slot)+1) : day(state.startedAt??now);
       const due=t.trigger==='daily'?firstDay*86400000:(week(now)*7-3)*86400000;
       const late=t.trigger==='change'?0:now-Math.max(due,state.startedAt??now);
-      const priority=t.trigger==='change'?1:late>=24*3600000?0:late>=12*3600000?1.5:newerBuild?2:3;
+      const priority=t.trigger==='change'?1:late>=24*3600000?0:late>=12*3600000?1.5:3;
       candidates.push({p,t,sha,key,slot,priority,age:last?.at||0});
     }
   }
