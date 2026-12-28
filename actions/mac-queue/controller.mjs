@@ -79,6 +79,32 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       await save(state);
       return {status:'finished',runId:a.runId,conclusion:'stale-before-admission'};
     }
+    // A confirmed unacquired automatic check has not consumed a Mac or
+    // validated anything. Yield its terminal grant once to waiting Dev
+    // builds, rather than retrying an older run while a reviewed fix waits.
+    // Never inspect pending work while the admitted run is nonterminal,
+    // a dispatch/rerun is ambiguous, or an actual Mac job ran.
+    const admittedProject=projects.find(p=>p.repository===a.repository);
+    const admittedTask=admittedProject?.tasks.find(t=>idOf(admittedProject,t)===a.key);
+    if (run.conclusion!=='success' && onlyMissedMac(jobs) &&
+        ['daily','weekly'].includes(admittedTask?.trigger)) {
+      let waitingBuild=false;
+      for (const p of projects) {
+        const builds=p.tasks.filter(t=>t.trigger==='change');
+        if (!builds.length) continue;
+        const head=await api.head(p.repository,p.branch);
+        if (typeof head!=='string' || !head) throw new Error('Cannot verify pending Dev HEAD');
+        if (builds.some(t=>state.completed[idOf(p,t)]?.slot!==head)) waitingBuild=true;
+      }
+      if (waitingBuild) {
+        // This is one *terminal* defer, not cancellation or a completed
+        // validation. Persist the build turn before releasing the grant.
+        state.buildTurn=true;
+        state.active=null;
+        await save(state);
+        return {status:'finished',runId:a.runId,conclusion:'deferred-for-dev'};
+      }
+    }
     if (run.run_attempt === (a.runAttempt??1) && canRetry(run,jobs)) {
       if (now-Date.parse(run.updated_at) < Math.min(run.run_attempt*120000,600000))
         return {status:'retry-backoff',runId:a.runId};
@@ -129,6 +155,10 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       const builds=p.tasks.filter(o=>o.trigger==='change');
       const newerBuild=t.trigger==='daily' && last?.conclusion==='failure' &&
         builds.some(o=>{const done=state.completed[idOf(p,o)];return done?.conclusion==='success' && done.at>last.at;});
+      // A failed daily against the same signed build is not a useful retry
+      // merely because UTC midnight has passed. The consumer still verifies
+      // and pins the actual newest Dev receipt before touching a Mac.
+      if (t.trigger==='daily' && builds.length && last?.conclusion==='failure' && !newerBuild) continue;
       if (last?.slot===slot) {
         // A real failure is terminal for that SHA. A reviewed fix on a later
         // main SHA may re-attempt the same daily/weekly validation slot; don't
@@ -154,16 +184,27 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       // Then manual requests, overdue checks, a failed daily's retry, and on-time checks.
       // A daily/weekly check still cannot starve in a constant stream of commits: once a
       // full day late it goes ahead of builds, once.
-      const due=t.trigger==='daily'?day(now)*86400000:(week(now)*7-3)*86400000;
+      // Age from the first missed slot rather than today's midnight; a
+      // continually deferred daily must eventually become overdue. A
+      // completed slot (including failure) is already accounted for.
+      const firstDay=last && /^\d+$/.test(last.slot)
+        ? Math.min(day(now),Number(last.slot)+1) : day(state.startedAt??now);
+      const due=t.trigger==='daily'?firstDay*86400000:(week(now)*7-3)*86400000;
       const late=t.trigger==='change'?0:now-Math.max(due,state.startedAt??now);
       const priority=t.trigger==='change'?1:late>=24*3600000?0:late>=12*3600000?1.5:newerBuild?2:3;
       candidates.push({p,t,sha,key,slot,priority,age:last?.at||0});
     }
   }
-  candidates.sort((a,b)=>a.priority-b.priority||a.age-b.age||a.key.localeCompare(b.key));
+  // A terminal stale check that yielded gets exactly one build grant
+  // before applying normal deadline fairness again. Do not perpetually
+  // demote a fresh daily when commits arrive continuously.
+  const preferBuild=state.buildTurn===true && candidates.some(c=>c.t.trigger==='change');
+  candidates.sort((a,b)=>(preferBuild?Number(b.t.trigger==='change')-Number(a.t.trigger==='change'):0)||
+    a.priority-b.priority||a.age-b.age||a.key.localeCompare(b.key));
   const next=candidates[0]; if (!next) return {status:'idle'};
   const {p,t,sha,key,slot}=next;
   const queueId=uuid();
+  delete state.buildTurn;
   state.active={repository:p.repository,workflow:t.workflow,queueId,key,slot,sha,runAttempt:1,...(next.manual?{manual:next.manual}:{})};
   if (next.manual) state.manual=state.manual.filter(m=>m.id!==next.manual.id);
   await save(state);

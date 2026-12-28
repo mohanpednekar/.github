@@ -306,3 +306,84 @@ test('a build recorded as failed that only missed a Mac is built again; a real f
   assert.equal((await g.step(args)).status,'idle');
   assert.equal(g.state.completed['owner/alpha:dev'].checked,true,'looked at once, then final');
 });
+
+const missedMacJob={labels:['macos-26'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true};
+test('terminal unacquired daily yields one durable grant to a waiting Dev, then re-pins on a fresh run',async()=>{
+  const f=fixture(), args={now:now+26*3600000};
+  const old=f.state.completed['owner/alpha:dev']={slot:'a',sha:'a',at:now,conclusion:'success'};
+  f.state.completed['owner/beta:dev']={slot:'b',sha:'b',at:now,conclusion:'success'};
+  await f.step(args);
+  assert.equal(f.state.active.key,'owner/alpha:nightly');
+  f.heads['owner/alpha']='fix';
+  f.calls.length=0;
+  assert.equal((await f.step(args)).status,'active');
+  assert.deepEqual(f.calls,[['run','owner/alpha',10]]);
+  f.run={status:'completed',conclusion:'cancelled',run_attempt:1,updated_at:new Date(now-600000).toISOString()};
+  f.jobs=[missedMacJob];
+  assert.equal((await f.step(args)).conclusion,'deferred-for-dev');
+  assert.equal(f.stored.active,null);
+  assert.equal(f.stored.buildTurn,true);
+  assert.equal(f.state.completed['owner/alpha:nightly'],undefined);
+  assert.equal(f.state.completed['owner/alpha:dev'],old);
+  assert.ok(!f.calls.some(c=>c[0]==='retry'));
+  f.run={status:'in_progress',run_attempt:1};
+  await f.step(args);
+  assert.equal(f.state.active.key,'owner/alpha:dev');
+  assert.equal(f.state.active.sha,'fix');
+  assert.equal(f.stored.buildTurn,undefined);
+  f.run={status:'completed',conclusion:'success',run_attempt:1,head_sha:'fix'};
+  await f.step(args);
+  f.heads['owner/alpha']='another';
+  // Deadline fairness survives continuous commits: a genuinely fresh
+  // daily can take its turn after the Dev grant, not the retired run.
+  await f.step({...args,uuid:()=> 'fresh-daily'});
+  assert.equal(f.state.active.key,'owner/alpha:nightly');
+  assert.equal(f.state.active.queueId,'fresh-daily');
+  assert.equal(f.state.active.sha,'another');
+  assert.equal(f.state.active.runAttempt,1);
+  assert.ok(!f.calls.some(c=>c[0]==='retry'));
+});
+
+test('terminal daily with no waiting Dev retains bounded infrastructure retry; real failure does not defer',async()=>{
+  const f=fixture(), args={now:now+26*3600000};
+  f.state.completed['owner/alpha:dev']={slot:'a',at:now,conclusion:'success'};
+  f.state.completed['owner/beta:dev']={slot:'b',at:now,conclusion:'success'};
+  await f.step(args);
+  f.run={status:'completed',conclusion:'cancelled',run_attempt:1,updated_at:new Date(now-600000).toISOString()};
+  f.jobs=[missedMacJob];
+  assert.equal((await f.step(args)).status,'retry-requested');
+  f.run={status:'completed',conclusion:'failure',run_attempt:2};
+  f.jobs=[{labels:['macos-26'],conclusion:'failure',runner_name:'Mac'}];
+  f.heads['owner/alpha']='new';
+  assert.equal((await f.step(args)).conclusion,'failure');
+  assert.equal(f.state.completed['owner/alpha:nightly'].conclusion,'failure');
+  assert.equal(f.state.buildTurn,undefined);
+});
+
+test('ambiguous pending build metadata never releases a terminal grant or requests a retry',async()=>{
+  const f=fixture(), args={now:now+26*3600000};
+  f.state.completed['owner/alpha:dev']={slot:'a',at:now,conclusion:'success'};
+  f.state.completed['owner/beta:dev']={slot:'b',at:now,conclusion:'success'};
+  await f.step(args);
+  f.run={status:'completed',conclusion:'cancelled',run_attempt:1,updated_at:new Date(now-600000).toISOString()};
+  f.jobs=[missedMacJob];
+  f.api.head=async()=>{throw Error('metadata unavailable')};
+  await assert.rejects(f.step(args),/metadata unavailable/);
+  assert.equal(f.state.active.key,'owner/alpha:nightly');
+  assert.equal(f.stored.active.key,'owner/alpha:nightly');
+  assert.ok(!f.calls.some(c=>c[0]==='retry'));
+});
+
+test('a daily failure from an older day does not rerun without a newer green Dev',async()=>{
+  const f=fixture(), args={projects:[{...config[0],tasks:config[0].tasks.slice(0,2)}]};
+  f.state.completed['owner/alpha:nightly']={slot:String(Math.floor(now/86400000)-1),sha:'a',at:now-60000,conclusion:'failure'};
+  f.state.completed['owner/alpha:dev']={slot:'a',at:now-120000,conclusion:'success'};
+  assert.equal((await f.step(args)).status,'idle');
+});
+
+test('daily deadlines age across UTC midnight and eventually outrank continuous Dev commits',async()=>{
+  const f=fixture(), args={projects:[{...config[0],tasks:config[0].tasks.slice(0,2)}],now:now+26*3600000};
+  f.state.completed['owner/alpha:nightly']={slot:String(Math.floor(now/86400000)-1),at:now-60000,conclusion:'success'};
+  await f.step(args);
+  assert.equal(f.state.active.key,'owner/alpha:nightly');
+});
