@@ -62,44 +62,50 @@ const idOf = (p,t) => p.repository + ':' + t.id;
 const validOid = sha => typeof sha==='string' && /^[a-f0-9]{40}$/.test(sha);
 const coolingDown = (state,key,slot,now) => state.cooldowns?.[key]?.slot===slot &&
   Number.isFinite(state.cooldowns[key].until) && now<state.cooldowns[key].until;
-const knownEquivalent = (state,key,sha) => state.observedMain?.[key]?.policyVersion===archivePolicyVersion &&
-  state.observedMain[key].sha===sha && validOid(state.observedMain[key].signedSha) &&
-  /^[1-9]\d*$/.test(String(state.observedMain[key].signedRunId??''));
-
-// Any uncertainty means an ordinary archive, never a suppression or a
-// relabelled/synthetic receipt. Persist the exact observed HEAD only after
-// proving unchanged reviewed archive inputs with a verified signed receipt.
-async function observeEquivalent(p,t,sha,state,api,save,now) {
+// Re-pin a live verified receipt on every eligibility check. Cached tree
+// evidence is reusable only for the same exact signed identity and policy;
+// a later signed manual/archive run, expired receipt or config change can
+// never suppress the automatic build of a revisited main HEAD.
+async function archiveEvidence(p,t,sha,state,api) {
   const key=idOf(p,t);
-  if (!hasReviewedArchivePolicy(p.repository,t.workflow) || !validOid(sha)) return null;
-  if (knownEquivalent(state,key,sha)) return state.observedMain[key];
-  let receipt, paths;
+  if (p.branch!=='main' || !hasReviewedArchivePolicy(p.repository,t.workflow) || !validOid(sha)) return null;
   try {
-    receipt=await api.signedReceipt(p.repository,t.workflow);
+    const receipt=await api.signedReceipt(p.repository,t.workflow);
     if (!receipt || !validOid(receipt.sha) || !/^[1-9]\d*$/.test(String(receipt.runId??'')) ||
         !/^\d+\.\d+\.\d+$/.test(receipt.version??'') || !/^[1-9]\d*$/.test(receipt.build??'')) return null;
+    const prior=state.observedMain?.[key];
+    if (prior?.policyVersion===archivePolicyVersion && prior.workflow===t.workflow &&
+        prior.branch===p.branch && prior.sha===sha && prior.signedSha===receipt.sha &&
+        prior.signedRunId===String(receipt.runId) && prior.signedVersion===receipt.version &&
+        prior.signedBuild===receipt.build && Array.isArray(prior.changedPaths)) return prior;
     const [before,after]=await Promise.all([api.tree(p.repository,receipt.sha),api.tree(p.repository,sha)]);
-    paths=equivalentArchivePaths(p.repository,t.workflow,before,after);
+    const paths=equivalentArchivePaths(p.repository,t.workflow,before,after);
     if (paths===null) return null;
+    return {policyVersion:archivePolicyVersion,workflow:t.workflow,branch:p.branch,
+      sha,signedSha:receipt.sha,signedRunId:String(receipt.runId),signedVersion:receipt.version,
+      signedBuild:receipt.build,changedPaths:paths};
   } catch {
     // Missing or incomplete proof cannot prevent a genuine build.
     return null;
   }
-  const observation={policyVersion:archivePolicyVersion,sha,signedSha:receipt.sha,
-    signedRunId:String(receipt.runId),signedVersion:receipt.version,signedBuild:receipt.build,
-    changedPaths:paths,at:now};
+}
+async function observeEquivalent(p,t,sha,state,api,save,now) {
+  const key=idOf(p,t), evidence=await archiveEvidence(p,t,sha,state,api);
+  if (!evidence) return null;
+  if (evidence===state.observedMain?.[key]) return {evidence,changed:false};
+  const observation={...evidence,at:now};
   state.observedMain??={};
   state.observedMain[key]=observation;
   await save(state); // failed durable write must fail closed, not dispatch
-  return observation;
+  return {evidence:observation,changed:true};
 }
 // Share the exact build-eligibility rule with terminal deferral. This
 // reader never changes completed history or releases an admitted grant.
 async function changeDue(p,t,sha,state,api,now) {
   const key=idOf(p,t);
-  if (knownEquivalent(state,key,sha) || coolingDown(state,key,sha,now)) return false;
+  if (coolingDown(state,key,sha,now)) return false;
   const last=state.completed[key];
-  if (last?.slot!==sha) return true;
+  if (last?.slot!==sha) return !(await archiveEvidence(p,t,sha,state,api));
   if (last.conclusion!=='failure' || last.checked || !last.runId) return false;
   return onlyMissedMac(await api.jobs(p.repository,last.runId));
 }
@@ -193,7 +199,10 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       ? {devReceipt:await api.devReceipt(a.repository,a.runId,a.sha)} : {};
     state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion,...receipt};
     if (state.cooldowns) delete state.cooldowns[a.key];
-    if (admittedTask?.trigger==='change' && state.observedMain) delete state.observedMain[a.key];
+    // This includes registered manual Dev archives, which use a different key.
+    if (state.observedMain) for (const task of admittedProject?.tasks??[]) {
+      if (task.trigger==='change' && task.workflow===a.workflow) delete state.observedMain[idOf(admittedProject,task)];
+    }
     state.active=null;
     await save(state);
     // Report this exact outcome before looking at other work on the next tick.
@@ -238,10 +247,9 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
         }
       }
       if (t.trigger==='change' && last?.slot!==slot) {
-        if (knownEquivalent(state,key,sha)) continue;
         const equivalent=await observeEquivalent(p,t,sha,state,api,save,now);
         if (equivalent) {
-          observedEquivalents.push({repository:p.repository,sha,signedSha:equivalent.signedSha,signedRunId:equivalent.signedRunId});
+          if (equivalent.changed) observedEquivalents.push({repository:p.repository,sha,signedSha:equivalent.evidence.signedSha,signedRunId:equivalent.evidence.signedRunId});
           continue;
         }
       }

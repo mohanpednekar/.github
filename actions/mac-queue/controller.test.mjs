@@ -483,7 +483,7 @@ test('verified non-payload observation is durable, does not relabel signed recei
  assert.deepEqual(f.state.completed[key],original);
  f.calls.length=0;
  assert.equal((await f.step(args)).status,'idle');
- assert.ok(!f.calls.some(c=>c[0]==='receipt'));
+ assert.ok(f.calls.some(c=>c[0]==='receipt'),'live receipt is re-pinned every eligibility check');
  f.heads[repo]=changedSha;
  assert.equal((await f.step(args)).status,'dispatched');
  assert.equal(f.state.active.sha,changedSha);
@@ -509,4 +509,28 @@ test('failed durable observation does not admit a job',async()=>{
  const {f,args}=signedFixture();
  await assert.rejects(f.step({...args,save:async()=>{throw Error('storage unavailable')}}),/storage unavailable/);
  assert.ok(!f.calls.some(c=>c[0]==='dispatch'));
+});
+
+test('revisited observed HEAD cannot reuse evidence after a newer external signed receipt or expiry',async()=>{
+ for(const kind of ['new-signed','expired']){
+  const {f,args}=signedFixture();
+  assert.equal((await f.step(args)).status,'idle');
+  if(kind==='new-signed') f.api.signedReceipt=async()=>({sha:changedSha,runId:'11',version:'1.0.0',build:'293'});
+  else f.api.signedReceipt=async()=>null;
+  assert.equal((await f.step(args)).status,'dispatched',kind);
+  assert.equal(f.state.active.sha,observedSha);
+ }
+});
+test('terminal manual Dev invalidates same-workflow observation even with different manual key',async()=>{
+ const {f,repo,key,args}=signedFixture(); await f.step(args);
+ const manual={id:'manual2',repository:repo,task:'manual-dev',at:now};
+ assert.equal((await f.step({...args,manual})).status,'dispatched');
+ f.run={status:'completed',conclusion:'success',run_attempt:1,head_sha:observedSha};
+ await f.step(args); assert.equal(f.stored.observedMain[key],undefined);
+});
+test('policy/config drift cannot reuse observed tree proof',async()=>{
+ const {f,key,args}=signedFixture(); await f.step(args);
+ f.state.observedMain[key].policyVersion=0;
+ f.api.tree=async()=>({truncated:true});
+ assert.equal((await f.step(args)).status,'dispatched');
 });
