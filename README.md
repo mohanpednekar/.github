@@ -73,7 +73,9 @@ unassigned Mac job can retry on the same run (bounded); a terminal daily/weekly 
 A real daily result (including failure) consumes its scheduled UTC day, regardless of later Dev uploads. The next scheduled day pins the newest confirmed signed receipt; failed validation never replaces the previous verified Nightly. A changed main commit may revalidate a failed weekly review; successful slots are not repeated. The Linux coordinator polls a live chain every minute for up to 25 minutes per run, then leaves its durable grant intact for the next wake. Builds (`change` tasks) are admitted first, then manual requests, checks more than 12 hours late and on-time checks. A daily/weekly check a full day late goes ahead of builds, so it cannot starve. After terminal deferral, one waiting build is admitted before ordinary fairness resumes.
 
 Automatic Dev grants require exact successful Linux proof of the **current main** revision:
-TENS CI and default CodeQL, SuTark CI, CodeQL and Web preview. The reviewed workflow
+TENS CI and default CodeQL, SuTark CI and CodeQL. Web preview is separately path-filtered
+and remains required by web publication, not native admission; an absent or failed web
+run is never represented as green. The reviewed workflow
 identities and required Linux jobs are pinned in `actions/mac-queue/controller.mjs`; a
 missing, skipped, red, pending or unverifiable gate delays that repository but does not
 block a different green build. New registered projects need their own reviewed proof

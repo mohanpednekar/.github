@@ -620,3 +620,35 @@ test('ambiguous marker or unexpected receipt retains active grant; no duplicate 
   assert.equal(f.state.active.runId,10);
   assert.equal(f.calls.filter(c=>c[0]==='dispatch').length,1);
 });
+
+
+test('native-only SuTark revision with path-filtered Web absent still needs exact CI and CodeQL',async()=>{
+  // Actual native-only commit #251 changed native-tests/native-validation,
+  // README and native-queue.test; Web preview's push paths did not match.
+  // Its exact push CI and CodeQL succeeded; there was no Web preview run.
+  const sha='5aa7b98849233700435c82165e3281dd19af5982',repo='mohanpednekar/sutark';
+  const ids=new Map([[461589360,52231908689],[462143716,52231908796]]);
+  const runs=new Map(),jobs=new Map(),seen=[];
+  assert.deepEqual(devGates[repo].map(g=>g.id),[461589360,462143716]);
+  for(const gate of devGates[repo]){
+    const id=ids.get(gate.id);
+    runs.set(gate.id,{workflow_id:gate.id,id,path:gate.path,event:'push',head_sha:sha,head_branch:'main',
+      repository:{full_name:repo},head_repository:{full_name:repo},created_at:gate.id===461589360?'2026-12-28T05:29:15Z':'2026-12-28T05:29:16Z',
+      run_attempt:1,status:'completed',conclusion:'success'});
+    jobs.set(id,gate.jobs.map(name=>({name,run_id:id,head_sha:sha,head_branch:'main',run_attempt:1,
+      status:'completed',conclusion:'success',labels:['ubuntu-latest']})));
+  }
+  const api={
+    runs:async(_,gate)=>{seen.push(gate.id);return {total_count:runs.size,workflow_runs:[...runs.values()]}},
+    jobs:async(_,id)=>({total_count:jobs.get(id).length,jobs:jobs.get(id)}),
+    run:async(_,id)=>[...runs.values()].find(r=>r.id===id),
+  };
+  assert.equal(await exactDevGreen(repo,'main',sha,api),true);
+  assert.deepEqual(seen,[461589360,462143716]);
+  // Even a red Web run is not native proof. It remains independently
+  // blocking web publication, but does not masquerade as green here.
+  runs.set(465666334,{workflow_id:465666334,event:'push',status:'completed',conclusion:'failure'});
+  assert.equal(await exactDevGreen(repo,'main',sha,api),true);
+  runs.delete(462143716);
+  assert.equal(await exactDevGreen(repo,'main',sha,api),false,'Missing native CodeQL never passes');
+});

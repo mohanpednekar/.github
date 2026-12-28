@@ -18,6 +18,7 @@ export function devReceiptPresent(data,runId,sha,now=Date.now()) {
 }
 // This is the current reviewed Linux proof contract for the two registered
 // game repositories. Unknown projects do not silently inherit a weaker gate.
+// Only native Dev proof belongs here; the path-filtered web publication gate is separate.
 // Updating workflow identities/job sets is a reviewed source change, not an
 // automatic trust of a new check name or a PR's untrusted metadata.
 export const devGates = Object.freeze({
@@ -29,8 +30,6 @@ export const devGates = Object.freeze({
   'mohanpednekar/sutark': [
     {id:461589360,path:'.github/workflows/ci.yml',event:'push',jobs:['Puzzle engine tests','Script tests']},
     {id:462143716,path:'.github/workflows/codeql.yml',event:'push',jobs:['Analyze (actions)','Analyze (javascript-typescript)','Analyze (python)']},
-    {id:465666334,path:'.github/workflows/web-preview.yml',event:'push',jobs:['Shared Swift WebAssembly build',
-      'Visible browser preview tests','Nested deployment browser smoke','Assemble verified public beta']},
   ],
 });
 const completeList = (data,key)=>Array.isArray(data?.[key]) && data.total_count===data[key].length;
