@@ -226,7 +226,7 @@ jobs:
       - name: Recheck automatic Dev grant before requesting the Mac
         id: latest
         if: inputs.final-dev-recheck && steps.plan.outputs.upload == 'true'
-        uses: mohanpednekar/.github/actions/mac-dev-preflight@main
+        uses: mohanpednekar/.github/actions/mac-dev-preflight@c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56
         with:
           queue-id: ${{ inputs.central-queue-id }}
           expected-sha: ${{ inputs.pinned-sha }}
@@ -259,6 +259,7 @@ jobs:
     outputs:
       build: ${{ steps.number.outputs.build }}
       uploaded: ${{ steps.newest.outputs.ship }}
+      source-sha: ${{ steps.transport.outputs.sha }}
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -272,6 +273,14 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
+
+      - name: Verify exact archive source before any build
+        env:
+          SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 
       - name: Build number
         id: number
@@ -364,7 +373,7 @@ jobs:
       - name: Wait for post-merge checks
         id: checks
         if: inputs.wait-for-workflows != ''
-        uses: mohanpednekar/.github/actions/wait-for-workflows@main
+        uses: mohanpednekar/.github/actions/wait-for-workflows@c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56
         with:
           workflows: ${{ inputs.wait-for-workflows }}
           sha: ${{ needs.plan.outputs.sha }}
@@ -384,9 +393,17 @@ jobs:
           PINNED: ${{ inputs.pinned-sha != '' }}
         run: |
           set -euo pipefail
-          # The checks stop waiting once the branch moves on; then that commit's run ships instead.
+          # A centrally admitted archive is immutable once the Mac starts.
+          # Verify any requested exact checks, never consult moving main.
+          if [ "$PINNED" = true ]; then
+            if [ "$WAITED" = true ] && [ "$CHECKS" != pass ]; then
+              echo "::error::Admitted commit requires exact successful checks"; exit 1
+            fi
+            echo "ship=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Unpinned legacy callers retain their existing supersession policy.
           if [ "$CHECKS" = superseded ]; then
-            if [ "$PINNED" = true ]; then echo "::error::Admitted commit must not be superseded"; exit 1; fi
             echo "ship=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -441,7 +458,7 @@ jobs:
 
       - name: Verify signed internal CloudKit and Game Center entitlements
         if: steps.newest.outputs.ship == 'true' && inputs.internal-only && inputs.verify-internal-cloudkit-container != ''
-        uses: mohanpednekar/.github/actions/verify-ios-cloudkit@main
+        uses: mohanpednekar/.github/actions/verify-ios-cloudkit@c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56
         with:
           export-path: ${{ runner.temp }}/proof-export
           bundle-id: ${{ inputs.bundle-id }}
@@ -450,12 +467,15 @@ jobs:
           verify-watch: ${{ inputs.verify-watch-companion }}
 
       - name: Export and upload to App Store Connect
+        id: transport
         if: steps.newest.outputs.ship == 'true'
         env:
           BUILD_NUMBER: ${{ steps.number.outputs.build }}
           VERSION: ${{ needs.plan.outputs.version }}
+          SOURCE_SHA: ${{ needs.plan.outputs.sha }}
         run: |
-          set -o pipefail
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
@@ -463,6 +483,8 @@ jobs:
             -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             | tail -n 60
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           # shellcheck disable=SC2016 # the backticks are Markdown, not a command
           printf 'Uploaded %s (%s) from `%s` (internal only: %s).\n' \
             "$VERSION" "$BUILD_NUMBER" "$(git rev-parse HEAD)" "$INTERNAL_ONLY" >> "$GITHUB_STEP_SUMMARY"
@@ -480,8 +502,16 @@ jobs:
     timeout-minutes: 120
     permissions: {}
     steps:
+      - name: Verify the uploaded source matches the immutable plan
+        env:
+          SOURCE_SHA: ${{ needs.upload.outputs.source-sha }}
+          PLANNED_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$SOURCE_SHA" = "$PLANNED_SHA"
       - name: Add the build to the internal dev group
-        uses: mohanpednekar/.github/actions/testflight-groups@main
+        uses: mohanpednekar/.github/actions/testflight-groups@c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -497,7 +527,7 @@ jobs:
       - name: Record confirmed internal Dev upload
         if: inputs.internal-only
         env:
-          SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+          SOURCE_SHA: ${{ needs.upload.outputs.source-sha }}
           VERSION: ${{ needs.plan.outputs.version }}
           BUILD: ${{ needs.upload.outputs.build }}
         run: |
@@ -527,7 +557,7 @@ jobs:
           echo "ok=$HAS_SECRETS" >> "$GITHUB_OUTPUT"
       - name: Add the newest dev build to the nightly group
         if: steps.secrets.outputs.ok == 'true'
-        uses: mohanpednekar/.github/actions/testflight-groups@main
+        uses: mohanpednekar/.github/actions/testflight-groups@c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

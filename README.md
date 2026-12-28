@@ -94,6 +94,13 @@ and no receipt leaves the automatic slot due; the two-minute cooldown applies
 only to that SHA. An ambiguous marker retains the durable grant. Already acquired
 native runs and distribution-only recovery of an accepted receipt are not interrupted.
 Once a Mac job is queued, the controller does not cancel it based on racing runner metadata.
+**Active build invariant:** any number of intervening merges must leave the acquired
+archive's admitted source, reviewed helper revisions, build identity and receipt intact.
+Use the exact checkout and an immutable caller/reusable/helper revision; verify actual
+archive source again before export, distribution and receipt. Do not re-evaluate moving
+main after admission to the Mac. Reviewed helper upgrades are coordinated caller changes.
+External signing credentials, provider availability and runner images remain external
+requirements; source pinning is not a promise that external systems cannot fail.
 
 Screenshots are on demand for relevant visual changes, real regressions or release
 assets/evidence, not routine per-Dev-build tours. Keep the manual screenshot tasks
