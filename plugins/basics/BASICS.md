@@ -77,6 +77,9 @@ For every game, read the [Game Constitution](../../GAME_CONSTITUTION.md) before 
   the publishing step, or pass `wait-for-workflows` to the shared TestFlight workflow. Don't move a slow
   check back onto pull requests to make it block a merge; make it block the publish instead.
 
+
+- Shift left by default: specify adversarial edge cases, accessibility/visual checks and expected proof alongside the design; run fast deterministic logic, dependency, API-availability, feature-flag and configuration checks as early as possible. For games, keep PR checks Linux-only. Before admitting a native build, validate exact CI, bundle/entitlement and group configuration, ordinary credentials/signing prerequisites and release eligibility with cheap preflight. Use the shared serial Mac lane only for platform-required compile, archive/signing, simulator or device proof. Do not drop checks to move them earlier; record CI-green, admission, runner start, upload and verified availability times to diagnose delays.
+
 ## UI changes
 
 Any change to what a user sees needs a visual check before the PR is marked ready: render the real
