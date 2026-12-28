@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tick, readConfig, emptyState, canRetry, devReceiptPresent } from './controller.mjs';
+import { tick, readConfig, emptyState, canRetry, devReceiptPresent, exactDevGreen, devGates } from './controller.mjs';
 const config=readConfig(JSON.stringify(['alpha','beta'].map(repo=>({repository:'owner/'+repo,tasks:[
   {id:'dev',workflow:'dev.yml',trigger:'change'},
   {id:'nightly',workflow:'daily.yml',trigger:'daily'},
@@ -12,6 +12,7 @@ function fixture() {
   let dropped=[],legacy=false,found=[],heads={'owner/alpha':'a','owner/beta':'b'};
   const api={
     head:async(repo)=>{calls.push(['head',repo]);return heads[repo]},
+    green:async()=>true,
     run:async(repo,id)=>{calls.push(['run',repo,id]);return run},
     jobs:async()=>dropped,
     devReceipt:async()=>true,
@@ -64,7 +65,7 @@ test('dropped Mac retries exact same run, never checks pending, waits for attemp
   f.calls.length=0;
   assert.equal((await f.step()).status,'retry-requested');
   assert.equal(f.stored.active.retryAttempt,2);
-  assert.deepEqual(f.calls,[['run','owner/alpha',10],['save',10],['retry','owner/alpha',10]]);
+  assert.deepEqual(f.calls,[['run','owner/alpha',10],['head','owner/alpha'],['head','owner/alpha'],['save',10],['retry','owner/alpha',10]]);
   assert.equal((await f.step()).status,'retry-uncertain');
   f.run={status:'in_progress',run_attempt:2};
   assert.equal((await f.step()).status,'active');
@@ -457,4 +458,121 @@ test('historical green Dev without receipt marker is verified, not presumed sign
   assert.equal((await f.step(args)).status,'idle','even a newly visible receipt cannot reopen the same day');
   assert.equal((await f.step({...args,now:now+86400000})).status,'dispatched');
   assert.equal(f.state.active.key,'owner/alpha:nightly');
+});
+
+test('only latest green change commits are admitted; older green and intermediate revisions never dispatch',async()=>{
+  const f=fixture(),projects=[{...config[0],tasks:[config[0].tasks[0]]}];
+  const green=new Set(['a']); f.api.green=async(repo,branch,sha)=>green.has(sha);
+  f.heads['owner/alpha']='a2';
+  assert.equal((await f.step({projects})).status,'idle');
+  f.heads['owner/alpha']='a3'; green.add('a2');
+  assert.equal((await f.step({projects})).status,'idle');
+  green.add('a3');
+  assert.equal((await f.step({projects})).status,'dispatched');
+  assert.equal(f.state.active.sha,'a3');
+  f.run={status:'completed',conclusion:'success',run_attempt:1,head_sha:'a3'};
+  await f.step({projects});assert.equal((await f.step({projects})).status,'idle');
+  assert.equal(f.calls.filter(c=>c[0]==='dispatch').length,1);
+});
+test('pending, red and uncertain Dev proof cannot block the other verified project',async()=>{
+  const f=fixture(),projects=config.map(p=>({...p,tasks:[p.tasks[0]]}));
+  f.api.green=async(repo)=>{if(repo==='owner/alpha')throw Error('provider unavailable');return true};
+  assert.equal((await f.step({projects})).repository,'owner/beta');
+  f.run={status:'completed',conclusion:'success',run_attempt:1,head_sha:'b'};
+  await f.step({projects});f.api.green=async()=>false;
+  assert.equal((await f.step({projects})).status,'idle');
+  assert.equal(f.calls.filter(c=>c[0]==='dispatch').length,1);
+  f.api.green=async()=>true;
+  assert.equal((await f.step({projects})).repository,'owner/alpha');
+});
+test('main moves during final proof: no stale grant; another green repository can proceed',async()=>{
+  const f=fixture(),projects=config.map(p=>({...p,tasks:[p.tasks[0]]}));
+  let alphaReads=0;
+  f.api.green=async(repo)=>{
+    if(repo==='owner/alpha'&&++alphaReads===2)f.heads[repo]='new';
+    return true;
+  };
+  const result=await f.step({projects});
+  assert.equal(result.repository,'owner/beta');
+  assert.equal(f.calls.filter(c=>c[0]==='dispatch').length,1);
+});
+test('terminal confirmed unacquired Dev supersedes only the old grant, no loss of completed history',async()=>{
+  const f=fixture(),projects=config.map(p=>({...p,tasks:[p.tasks[0]]}));
+  await f.step({projects});f.heads['owner/alpha']='new';
+  f.calls.length=0;
+  assert.equal((await f.step({projects})).status,'active');
+  assert.deepEqual(f.calls,[['run','owner/alpha',10]],'Never touch a nonterminal run');
+  f.run={status:'completed',conclusion:'cancelled',run_attempt:1,updated_at:new Date(now-180000).toISOString()};
+  f.jobs=[{labels:['macos-26'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true}];
+  assert.equal((await f.step({projects})).conclusion,'superseded-before-retry');
+  assert.equal(f.state.active,null);assert.equal(f.state.completed['owner/alpha:dev'],undefined);
+  assert.equal(f.calls.filter(c=>c[0]==='retry').length,0);
+  assert.equal((await f.step({projects})).status,'dispatched');
+  assert.equal(f.state.active.sha,'new');
+});
+test('new red head never retries unacquired old Dev; other project can use the grant',async()=>{
+  const f=fixture(),projects=config.map(p=>({...p,tasks:[p.tasks[0]]}));
+  await f.step({projects});f.heads['owner/alpha']='red';
+  f.api.green=async(repo,branch,sha)=>sha!=='red';
+  f.run={status:'completed',conclusion:'cancelled',run_attempt:1,updated_at:new Date(now-180000).toISOString()};
+  f.jobs=[{labels:['macos-26'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true}];
+  assert.equal((await f.step({projects})).conclusion,'deferred-for-current-green');
+  assert.equal((await f.step({projects})).repository,'owner/beta');
+  assert.equal(f.calls.filter(c=>c[0]==='retry').length,0);
+});
+test('manual, real terminal Mac failures and receipt finalization do not depend on new Dev gate',async()=>{
+  const f=fixture();f.api.green=async()=>false;
+  const m={id:'99',repository:'owner/alpha',task:'screenshots',at:now};
+  assert.equal((await f.step({manual:m})).status,'dispatched');
+  assert.equal(f.state.active.key,'manual:99');
+  f.run={status:'completed',conclusion:'success',run_attempt:1};
+  await f.step();
+  const ff=fixture();await ff.step();ff.api.green=async()=>{throw Error('no gate')};
+  ff.heads['owner/alpha']='new';
+  ff.run={status:'completed',conclusion:'success',run_attempt:1};
+  ff.jobs=[{labels:['macos-26'],conclusion:'success',runner_name:'Mac'}];
+  assert.equal((await ff.step()).conclusion,'success');
+  assert.equal(ff.state.completed['owner/alpha:dev'].sha,'a');
+  assert.equal(ff.state.completed['owner/alpha:dev'].devReceipt,true);
+});
+
+const hash='a'.repeat(40);
+function evidence(repo) {
+  const gates=devGates[repo];const runs=new Map(),jobs=new Map();
+  for(const gate of gates){
+    const r={workflow_id:gate.id,id:gate.id+1,path:gate.path,event:gate.event,head_sha:hash,head_branch:'main',
+      repository:{full_name:repo},head_repository:{full_name:repo},created_at:'2026-12-28T10:00:00Z',
+      run_attempt:1,status:'completed',conclusion:'success'};
+    runs.set(gate.id,[r]);jobs.set(r.id,gate.jobs.map(name=>({name,run_id:r.id,head_sha:hash,
+      head_branch:'main',run_attempt:1,status:'completed',conclusion:'success',labels:['ubuntu-latest']})));
+  }
+  const api={
+    runs:async(repo,gate)=>({total_count:runs.get(gate.id).length,workflow_runs:runs.get(gate.id)}),
+    jobs:async(repo,id)=>({total_count:jobs.get(id).length,jobs:jobs.get(id)}),
+    run:async(repo,id)=>[...runs.values()].flat().find(r=>r.id===id),
+  };
+  return {gates,runs,jobs,api,check:()=>exactDevGreen(repo,'main',hash,api)};
+}
+test('both actual registered gate contracts pass only exact successful Linux workflow and job evidence',async()=>{
+  for(const repo of Object.keys(devGates)){
+    const f=evidence(repo);assert.equal(await f.check(),true);
+    const r=f.runs.get(f.gates[0].id)[0];r.run_attempt=2;
+    assert.equal(await f.check(),true,'Prior same-SHA successful jobs count when only failed jobs rerun');
+    r.conclusion='failure';assert.equal(await f.check(),false);
+    r.conclusion='success';r.head_sha='b'.repeat(40);assert.equal(await f.check(),false);
+    r.head_sha=hash;r.head_repository.full_name='fork/other';assert.equal(await f.check(),false);
+  }
+  assert.equal(await exactDevGreen('owner/unknown','main',hash,{}),false);
+});
+test('missing, skipped, ambiguous, stale and newly rerunning exact gates fail closed',async()=>{
+  const f=evidence('mohanpednekar/tens'),g=f.gates[0],r=f.runs.get(g.id)[0],jobs=f.jobs.get(r.id);
+  jobs[0].conclusion='skipped';assert.equal(await f.check(),false);jobs[0].conclusion='success';
+  jobs[0].labels=['macos-26'];assert.equal(await f.check(),false);jobs[0].labels=['ubuntu-latest'];
+  jobs[0].run_attempt=2;assert.equal(await f.check(),false);jobs[0].run_attempt=1;
+  jobs.push({...jobs[0]});assert.equal(await f.check(),false);jobs.pop();
+  f.runs.get(g.id).push({...r,id:r.id+1,created_at:'2026-12-28T11:00:00Z',status:'queued',conclusion:null});
+  assert.equal(await f.check(),false);f.runs.get(g.id).pop();
+  f.api.run=async()=>({...r,run_attempt:2,status:'in_progress'});assert.equal(await f.check(),false);
+  f.api.runs=async()=>({total_count:1,workflow_runs:[]});assert.equal(await f.check(),false);
+  f.api.runs=async()=>{throw Error('network')};await assert.rejects(f.check(),/network/);
 });

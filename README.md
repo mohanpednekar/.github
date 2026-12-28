@@ -72,7 +72,33 @@ unassigned Mac job can retry on the same run (bounded); a terminal daily/weekly 
 
 A real daily result (including failure) consumes its scheduled UTC day, regardless of later Dev uploads. The next scheduled day pins the newest confirmed signed receipt; failed validation never replaces the previous verified Nightly. A changed main commit may revalidate a failed weekly review; successful slots are not repeated. The Linux coordinator polls a live chain every minute for up to 25 minutes per run, then leaves its durable grant intact for the next wake. Builds (`change` tasks) are admitted first, then manual requests, checks more than 12 hours late and on-time checks. A daily/weekly check a full day late goes ahead of builds, so it cannot starve. After terminal deferral, one waiting build is admitted before ordinary fairness resumes.
 
-Archive skips require a verified build-configuration provenance fingerprint as well as exact tracked source equivalence; until that evidence is implemented, automatic Dev uploads retain their existing behavior. The controller yields to queued manual dispatches before
+Automatic Dev grants require exact successful Linux proof of the **current main** revision:
+TENS CI and default CodeQL, SuTark CI, CodeQL and Web preview. The reviewed workflow
+identities and required Linux jobs are pinned in `actions/mac-queue/controller.mjs`; a
+missing, skipped, red, pending or unverifiable gate delays that repository but does not
+block a different green build. New registered projects need their own reviewed proof
+contract. The controller rechecks evidence and HEAD immediately before a grant,
+coalescing intermediate revisions; it never falls back to an older green commit.
+A terminal automatic Dev run that demonstrably never acquired a Mac releases its
+grant rather than retrying an obsolete or unverified revision. No nonterminal run,
+actual Mac result, completed receipt, manual request or daily slot is cancelled or
+rewritten. This scheduling proof is not the signing or distribution proof.
+
+A main move after dispatch is a separate caller-level boundary: the existing exact
+admission guard rejects dispatch/attempt mismatches. The reusable upload also accepts
+explicit pinned release requests, so do not change its pinned-SHA behavior globally.
+Follow up in each game caller with a Linux check immediately before the **automatic
+Dev-only** Mac job, rechecking current main/exact Linux gates after its own preflight;
+if superseded, skip the Mac/archive, emit an explicit stale outcome with no receipt,
+and let the controller select anew. Manual pinned releases and already acquired
+native runs must remain untouched. Once a Mac job is queued, this controller will
+not cancel it based on potentially racing runner metadata.
+
+Screenshots are on demand for relevant visual changes, real regressions or release
+assets/evidence, not routine per-Dev-build tours. Keep the manual screenshot tasks
+available and existing visual verification obligations intact.
+
+Archive skips for otherwise eligible source require a verified build-configuration provenance fingerprint as well as exact tracked source equivalence; until that evidence is implemented, eligible automatic Dev uploads still archive normally. The controller yields to queued manual dispatches before
 admitting more automatic work. When idle it keeps checking for new commits until its
 budget ends. GitHub can delay scheduled runs by hours, so a run that ends without
 ambiguity dispatches the next controller run itself (queued by the concurrency group);
