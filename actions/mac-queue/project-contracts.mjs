@@ -44,6 +44,27 @@ const contracts = freeze({
       'tools/native-queue.test.mjs',
     ],
   },
+  // The renamed repository has the same independently verified workflow IDs.
+  // Keep the old reviewed contract until its final grant and receipt drain.
+  'mohanpednekar/pentastellar': {
+    devGates: [
+      {id:461589360,path:'.github/workflows/ci.yml',event:'push',jobs:['Puzzle engine tests','Script tests']},
+      {id:462143716,path:'.github/workflows/codeql.yml',event:'push',jobs:['Analyze (actions)','Analyze (javascript-typescript)','Analyze (python)']},
+    ],
+    deferral: {marker:'testflight / dev-deferred',prerequisite:'testflight / plan',archive:'testflight / upload'},
+    archiveExclusions: [...instructions,
+      '.github/workflows/native-tests.yml',
+      '.github/workflows/native-validation.yml',
+      'tools/native-queue.test.mjs',
+    ],
+  },
+  'mohanpednekar/panchatarka': {
+    devGates: [
+      {id:473225668,path:'.github/workflows/ci.yml',event:'push',jobs:['scaffold']},
+    ],
+    deferral: {marker:'testflight / dev-deferred',prerequisite:'testflight / plan',archive:'testflight / upload'},
+    archiveExclusions: [...instructions],
+  },
 });
 export const projectContract = repo =>
   typeof repo === 'string' && Object.hasOwn(contracts, repo) ? contracts[repo] : undefined;
