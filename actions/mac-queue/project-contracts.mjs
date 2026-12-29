@@ -12,8 +12,9 @@ const freeze = value => {
   }
   return value;
 };
-const contracts = freeze({
+const personalContracts = {
   'mohanpednekar/tens': {
+    repositoryId: 342028987,
     devGates: [
       {id:303675744,path:'.github/workflows/ci.yml',event:'push',jobs:['test']},
       {id:303309088,path:'dynamic/github-code-scanning/codeql',event:'dynamic',
@@ -33,6 +34,7 @@ const contracts = freeze({
     ],
   },
   'mohanpednekar/sutark': {
+    repositoryId: 1504612837,
     devGates: [
       {id:461589360,path:'.github/workflows/ci.yml',event:'push',jobs:['Puzzle engine tests','Script tests']},
       {id:462143716,path:'.github/workflows/codeql.yml',event:'push',jobs:['Analyze (actions)','Analyze (javascript-typescript)','Analyze (python)']},
@@ -47,6 +49,7 @@ const contracts = freeze({
   // The renamed repository has the same independently verified workflow IDs.
   // Keep the old reviewed contract until its final grant and receipt drain.
   'mohanpednekar/pentastellar': {
+    repositoryId: 1504612837,
     devGates: [
       {id:461589360,path:'.github/workflows/ci.yml',event:'push',jobs:['Puzzle engine tests','Script tests']},
       {id:462143716,path:'.github/workflows/codeql.yml',event:'push',jobs:['Analyze (actions)','Analyze (javascript-typescript)','Analyze (python)']},
@@ -59,12 +62,22 @@ const contracts = freeze({
     ],
   },
   'mohanpednekar/panchatarka': {
+    repositoryId: 1516889559,
     devGates: [
       {id:473225668,path:'.github/workflows/ci.yml',event:'push',jobs:['scaffold']},
     ],
     deferral: {marker:'testflight / dev-deferred',prerequisite:'testflight / plan',archive:'testflight / upload'},
     archiveExclusions: [...instructions],
   },
+};
+// These exact identities are dormant until an actual owner transfer has been
+// verified and the single controller's target list is changed. Workflow IDs
+// must still match GitHub after the transfer; redirects cannot supply proof.
+const contracts = freeze({
+  ...personalContracts,
+  'Mohan-Pednekar-Studio/tens': personalContracts['mohanpednekar/tens'],
+  'Mohan-Pednekar-Studio/pentastellar': personalContracts['mohanpednekar/pentastellar'],
+  'Mohan-Pednekar-Studio/panchatarka': personalContracts['mohanpednekar/panchatarka'],
 });
 export const projectContract = repo =>
   typeof repo === 'string' && Object.hasOwn(contracts, repo) ? contracts[repo] : undefined;
@@ -75,3 +88,16 @@ export const devGates = Object.freeze(Object.fromEntries(
 // This fallback does not confer proof or automatic admission on unknown repos.
 const legacyDeferral = freeze({marker:'dev-deferred',prerequisite:'dev-current',archive:'ios'});
 export const deferralContract = repo => projectContract(repo)?.deferral ?? legacyDeferral;
+
+// One authoritative lease location regardless of the approved caller's owner.
+// Neither workflow inputs nor repository variables can substitute a controller.
+export function queueStatePath(repo) {
+  if (!projectContract(repo)) throw new Error('Unregistered central queue caller');
+  return '/repos/mohanpednekar/.github/contents/mac-queue-state.json?ref=mac-queue-state';
+}
+export function verifyRepositoryIdentity(repo, metadata) {
+  const contract = projectContract(repo);
+  if (metadata?.private !== false || metadata?.full_name !== repo ||
+      (contract && metadata?.id !== contract.repositoryId))
+    throw new Error('Unverified registered repository identity: '+repo);
+}

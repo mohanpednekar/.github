@@ -1,4 +1,5 @@
 import { tick, readConfig, emptyState, drain, shouldRelay, devReceiptPresent, exactDevGreen, devEvidenceReader } from './controller.mjs';
+import { verifyRepositoryIdentity } from './project-contracts.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
@@ -57,6 +58,8 @@ const api={
   },
   retry: (repo,id)=>remote(runPath(repo,id)+'/rerun',{method:'POST'}),
   dispatch: async(repo,file,ref,inputs)=>{
+    // Recheck immediately before dispatch; an old URL may now redirect.
+    verifyRepositoryIdentity(repo,await remote('/repos/'+repo));
     const r=await remote(wf(repo,file)+'/dispatches',{method:'POST',body:{ref,inputs}});
     return r?.workflow_run_id ?? null;
   },
@@ -66,7 +69,7 @@ const api={
   },
   hasActive: async(repo,files)=>{
     const metadata=await remote('/repos/'+repo);
-    if(metadata.private!==false) throw new Error('Public queue cannot register a private repository');
+    verifyRepositoryIdentity(repo,metadata);
     // Use explicit non-completed statuses instead of assuming the newest page
     // includes an older suspended/queued run.
     for (const file of files) for (const status of ['queued','in_progress','waiting','pending','requested']) {

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { projectContract } from './project-contracts.mjs';
 import { tick, readConfig, emptyState, canRetry, devReceiptPresent, exactDevGreen, devGates, devDeferred } from './controller.mjs';
 const config=readConfig(JSON.stringify(['alpha','beta'].map(repo=>({repository:'owner/'+repo,tasks:[
   {id:'dev',workflow:'dev.yml',trigger:'change'},
@@ -541,7 +542,7 @@ function evidence(repo) {
   const gates=devGates[repo];const runs=new Map(),jobs=new Map();
   for(const gate of gates){
     const r={workflow_id:gate.id,id:gate.id+1,path:gate.path,event:gate.event,head_sha:hash,head_branch:'main',
-      repository:{full_name:repo},head_repository:{full_name:repo},created_at:'2026-12-28T10:00:00Z',
+      repository:{full_name:repo,id:projectContract(repo).repositoryId},head_repository:{full_name:repo,id:projectContract(repo).repositoryId},created_at:'2026-12-28T10:00:00Z',
       run_attempt:1,status:'completed',conclusion:'success'};
     runs.set(gate.id,[r]);jobs.set(r.id,gate.jobs.map(name=>({name,run_id:r.id,head_sha:hash,
       head_branch:'main',run_attempt:1,status:'completed',conclusion:'success',labels:['ubuntu-latest']})));
@@ -633,7 +634,7 @@ test('native-only SuTark revision with path-filtered Web absent still needs exac
   for(const gate of devGates[repo]){
     const id=ids.get(gate.id);
     runs.set(gate.id,{workflow_id:gate.id,id,path:gate.path,event:'push',head_sha:sha,head_branch:'main',
-      repository:{full_name:repo},head_repository:{full_name:repo},created_at:gate.id===461589360?'2026-12-28T05:29:15Z':'2026-12-28T05:29:16Z',
+      repository:{full_name:repo,id:projectContract(repo).repositoryId},head_repository:{full_name:repo,id:projectContract(repo).repositoryId},created_at:gate.id===461589360?'2026-12-28T05:29:15Z':'2026-12-28T05:29:16Z',
       run_attempt:1,status:'completed',conclusion:'success'});
     jobs.set(id,gate.jobs.map(name=>({name,run_id:id,head_sha:sha,head_branch:'main',run_attempt:1,
       status:'completed',conclusion:'success',labels:['ubuntu-latest']})));
@@ -676,4 +677,23 @@ test('ten main advances cannot change an acquired Dev grant or its exact distrib
   assert.equal(f.state.completed[grant.key].devReceipt,true);
   assert.equal((await f.step({projects})).status,'dispatched');
   assert.equal(f.state.active.repository,'owner/beta');
+});
+
+
+test('only reviewed Studio repositories can join the existing personal queue, never both aliases',()=>{
+  const tasks=config[0].tasks, person='mohanpednekar', org='Mohan-Pednekar-Studio';
+  const entry=repository=>({repository,tasks});
+  assert.equal(readConfig(JSON.stringify([entry(person+'/tens'),entry(org+'/panchatarka')]),person).length,2);
+  assert.throws(()=>readConfig(JSON.stringify([entry(org+'/unreviewed')]),person),/Invalid registered/);
+  assert.throws(()=>readConfig(JSON.stringify([entry(org+'/tens')]),'other'),/Invalid registered/);
+  assert.throws(()=>readConfig(JSON.stringify([entry(person+'/sutark'),entry(org+'/pentastellar')]),person),/Duplicate repository identity/);
+  assert.throws(()=>readConfig(JSON.stringify([entry(person+'/tens'),entry(org+'/tens')]),person),/Duplicate repository identity/);
+});
+test('renamed exact gate rejects old-owner redirect metadata and wrong stable repository ID',async()=>{
+  const repo='Mohan-Pednekar-Studio/pentastellar',f=evidence(repo);
+  assert.equal(await f.check(),true);
+  const r=f.runs.get(f.gates[0].id)[0];
+  r.repository.full_name='mohanpednekar/sutark';assert.equal(await f.check(),false);
+  r.repository.full_name=repo;r.repository.id=1;assert.equal(await f.check(),false);
+  r.repository.id=1504612837;r.head_repository.id=1;assert.equal(await f.check(),false);
 });
