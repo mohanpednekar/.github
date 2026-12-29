@@ -1,14 +1,5 @@
 {
-  "active": {
-    "repository": "mohanpednekar/sutark",
-    "workflow": "testflight.yml",
-    "queueId": "035b2bfa-fc5e-4e42-8694-b744e0a7df19",
-    "key": "mohanpednekar/sutark:dev",
-    "slot": "8b71bf256bf2cf0fe6e0e857a11c6d94d5d5c9ab",
-    "sha": "8b71bf256bf2cf0fe6e0e857a11c6d94d5d5c9ab",
-    "runAttempt": 1,
-    "runId": 52541067366
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "5aa7b98849233700435c82165e3281dd19af5982",
@@ -82,10 +73,10 @@
       "conclusion": "failure"
     },
     "mohanpednekar/sutark:dev": {
-      "slot": "b86af4fc62b27e1637a896c58d4a5ce707e81986",
-      "sha": "b86af4fc62b27e1637a896c58d4a5ce707e81986",
-      "at": 1798548000348,
-      "runId": 52519136575,
+      "slot": "8b71bf256bf2cf0fe6e0e857a11c6d94d5d5c9ab",
+      "sha": "8b71bf256bf2cf0fe6e0e857a11c6d94d5d5c9ab",
+      "at": 1798555415455,
+      "runId": 52541067366,
       "conclusion": "success",
       "devReceipt": true
     },
