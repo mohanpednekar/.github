@@ -1,4 +1,19 @@
 import { Buffer } from 'node:buffer';
+import { queueStatePath } from '../mac-queue/project-contracts.mjs';
+
+// The state is public and immutable for an admitted run. Cross-owner
+// GitHub workflow tokens may lack access; only the one reviewed public
+// state URL can be retried anonymously, never evidence or dispatch reads.
+export async function readQueueState(repository, token, fetcher=fetch) {
+  const url='https://api.github.com'+queueStatePath(repository);
+  const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10'};
+  let r=await fetcher(url,{headers:{...headers,Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
+  if (r.status===403 || r.status===404) r=await fetcher(url,{headers,signal:AbortSignal.timeout(15000)});
+  if (!r.ok) throw new Error('Unable to read central admission: '+r.status);
+  const data=await r.json();
+  if (data.encoding && data.encoding!=='base64') throw new Error('Unexpected central admission encoding');
+  return JSON.parse(Buffer.from(data.content,'base64').toString('utf8'));
+}
 export function admitted(state,{repository,workflow,queueId,sha,runId,runAttempt}) {
   const a=state?.active;
   return Boolean(a && a.repository===repository && a.workflow===workflow &&
@@ -23,17 +38,9 @@ if (process.argv[1] && import.meta.url===new URL('file:'+process.argv[1]).href) 
   const e=process.env;
   if(e.EXPECTED_SHA!==e.GITHUB_SHA) throw new Error('Branch changed during dispatch; retry newest commit through queue');
   const workflow=e.GITHUB_WORKFLOW_REF.split('/.github/workflows/')[1]?.split('@')[0];
-  const owner=e.GITHUB_REPOSITORY.split('/')[0];
   await waitForAdmission({
     identity:{repository:e.GITHUB_REPOSITORY,workflow,queueId:e.QUEUE_ID,sha:e.GITHUB_SHA,runId:e.GITHUB_RUN_ID,runAttempt:e.GITHUB_RUN_ATTEMPT},
-    read:async()=>{
-      const r=await fetch('https://api.github.com/repos/'+owner+'/.github/contents/mac-queue-state.json?ref=mac-queue-state',
-        {headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',Authorization:'Bearer '+e.GITHUB_TOKEN},
-        signal:AbortSignal.timeout(15000)});
-      if(!r.ok) throw new Error('Unable to read central admission: '+r.status);
-      const data=await r.json();
-      return JSON.parse(Buffer.from(data.content,'base64').toString('utf8'));
-    }
+    read:()=>readQueueState(e.GITHUB_REPOSITORY,e.GITHUB_TOKEN)
   });
   console.log('Exact run has central macOS admission.');
 }

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {admitted,waitForAdmission} from './admission.mjs';
+import {admitted,waitForAdmission,readQueueState} from './admission.mjs';
 const identity={repository:'owner/app',workflow:'dev.yml',sha:'abc',queueId:'unique',runId:'12',runAttempt:'1'};
 const state={active:{...identity,runId:12}};
 test('exact repository, workflow, SHA, request ID and run ID bind admission',()=>{
@@ -23,4 +23,18 @@ test('wrong run, deleted lease, missing ID, and failed API cannot admit',async()
 test('retained successful admission from an older attempt never grants a manual rerun',()=>{
   assert.equal(admitted(state,{...identity,runAttempt:'2'}),false);
   assert.equal(admitted({active:{...state.active,retryAttempt:2}},{...identity,runAttempt:'2'}),true);
+});
+
+
+test('Studio caller reads only the personal authoritative state, with scoped public fallback',async()=>{
+  const calls=[];const fetcher=async(url,init)=>{
+    calls.push([url,init.headers.Authorization]);
+    return calls.length===1?{ok:false,status:403}:{ok:true,json:async()=>({encoding:'base64',content:Buffer.from(JSON.stringify(state)).toString('base64')})};
+  };
+  assert.deepEqual(await readQueueState('Mohan-Pednekar-Studio/pentastellar','test-only',fetcher),state);
+  const url='https://api.github.com/repos/mohanpednekar/.github/contents/mac-queue-state.json?ref=mac-queue-state';
+  assert.deepEqual(calls,[[url,'Bearer test-only'],[url,undefined]]);
+  await assert.rejects(readQueueState('Mohan-Pednekar-Studio/unreviewed','test-only',fetcher),/Unregistered/);
+  assert.equal(calls.length,2);
+  await assert.rejects(readQueueState('Mohan-Pednekar-Studio/tens','test-only',async()=>({ok:false,status:503})),/503/);
 });
