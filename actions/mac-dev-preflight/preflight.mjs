@@ -1,6 +1,6 @@
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { admitted } from '../mac-admission/admission.mjs';
+import { admitted, readQueueState } from '../mac-admission/admission.mjs';
 import { exactDevGreen, devEvidenceReader } from '../mac-queue/controller.mjs';
 
 const validSHA=s=>typeof s==='string' && /^[a-f0-9]{40}$/.test(s);
@@ -39,7 +39,6 @@ export async function cli(env=process.env) {
   if (!env.GITHUB_TOKEN || !workflow || !env.QUEUE_ID || !env.GITHUB_RUN_ID ||
       !env.GITHUB_RUN_ATTEMPT || !env.GITHUB_REPOSITORY || !env.GITHUB_OUTPUT)
     throw new Error('Missing final Dev check identity');
-  const owner=env.GITHUB_REPOSITORY.split('/')[0];
   const request=async path=>{
     const response=await fetch('https://api.github.com'+path,{
       headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',
@@ -50,10 +49,7 @@ export async function cli(env=process.env) {
   const result=await finalDevCheck({
     identity:{repository:env.GITHUB_REPOSITORY,workflow,queueId:env.QUEUE_ID,sha:env.GITHUB_SHA,
       runId:env.GITHUB_RUN_ID,runAttempt:env.GITHUB_RUN_ATTEMPT},
-    readState:async()=>{
-      const data=await request('/repos/'+owner+'/.github/contents/mac-queue-state.json?ref=mac-queue-state');
-      return JSON.parse(Buffer.from(data.content,'base64').toString('utf8'));
-    },
+    readState:()=>readQueueState(env.GITHUB_REPOSITORY,env.GITHUB_TOKEN),
     head:async repo=>(await request('/repos/'+repo+'/commits/main')).sha,
     green:(repo,branch,sha)=>exactDevGreen(repo,branch,sha,devEvidenceReader(request)),
   });

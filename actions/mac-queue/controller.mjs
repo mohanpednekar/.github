@@ -22,6 +22,7 @@ const completeList = (data,key)=>Array.isArray(data?.[key]) && data.total_count=
 const exactRun = (r,repo,branch,sha,gate)=>r?.workflow_id===gate.id && r.path===gate.path &&
   r.event===gate.event && r.head_sha===sha && r.head_branch===branch &&
   r.repository?.full_name===repo && r.head_repository?.full_name===repo &&
+  r.repository?.id===projectContract(repo)?.repositoryId && r.head_repository?.id===projectContract(repo)?.repositoryId &&
   Number.isSafeInteger(r.id) && r.id>0 && Number.isSafeInteger(r.run_attempt) && r.run_attempt>0;
 const greenRun = r=>r.status==='completed' && r.conclusion==='success';
 // Run and required-job checks are strictly exact, complete and latest. A
@@ -108,10 +109,15 @@ export function canRetry(run, jobs) {
 export function readConfig(raw, owner) {
   const value = JSON.parse(raw);
   if (!Array.isArray(value) || !value.length) throw new Error('Configure registered projects first');
-  const ids = new Set();
+  const ids = new Set(), repositoryIds = new Set();
   return value.map(p => {
-    if (!p.repository?.startsWith(owner + '/') || !/^[\w.-]+\/[\w.-]+$/.test(p.repository) ||
+    if (typeof p.repository !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(p.repository) ||
+        (!p.repository?.startsWith(owner + '/') && !(owner === 'mohanpednekar' &&
+          p.repository.startsWith('Mohan-Pednekar-Studio/') && projectContract(p.repository))) ||
         !Array.isArray(p.tasks) || !p.tasks.length) throw new Error('Invalid registered project');
+    const repositoryId=projectContract(p.repository)?.repositoryId;
+    if (repositoryId && repositoryIds.has(repositoryId)) throw new Error('Duplicate repository identity (old/new alias)');
+    if (repositoryId) repositoryIds.add(repositoryId);
     const workflow = w => typeof w === 'string' && /^[\w.-]+\.ya?ml$/.test(w);
     for (const t of p.tasks) {
       if (!/^[\w-]+$/.test(t.id) || !workflow(t.workflow) ||
