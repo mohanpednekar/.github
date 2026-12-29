@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 
 const workflow=await readFile(new URL('../../.github/workflows/ios-testflight.yml',import.meta.url),'utf8');
 const reviewed='c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56';
+const reviewedPreflight='224931c8e7378eecdb6c7a7e7b065199c153de4e';
 function step(name){
   const tail=workflow.split('      - name: '+name+'\n')[1];
   assert.ok(tail,'actual workflow step exists: '+name);
@@ -29,9 +30,9 @@ function success(command,args,options={}){
   return r.stdout.trim();
 }
 test('reusable workflow freezes first-party code through proof, upload and distribution',()=>{
-  const refs=[...workflow.matchAll(/^\s*uses: mohanpednekar\/\.github\/actions\/[^@]+@([^\s]+)$/gm)];
+  const refs=[...workflow.matchAll(/^\s*uses: mohanpednekar\/\.github\/actions\/([^@]+)@([^\s]+)$/gm)];
   assert.equal(refs.length,5);
-  assert.ok(refs.every(r=>r[1]===reviewed));
+  assert.deepEqual(refs.map(r=>[r[1],r[2]]),[['mac-dev-preflight',reviewedPreflight],['wait-for-workflows',reviewed],['verify-ios-cloudkit',reviewed],['testflight-groups',reviewed],['testflight-groups',reviewed]]);
   assert.match(workflow,/ref: \$\{\{ needs\.plan\.outputs\.sha \}\}/);
   assert.match(workflow,/source-sha: \$\{\{ steps\.transport\.outputs\.sha \}\}/);
   assert.match(workflow,/SOURCE_SHA: \$\{\{ needs\.upload\.outputs\.source-sha \}\}/);

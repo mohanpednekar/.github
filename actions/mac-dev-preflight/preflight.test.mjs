@@ -71,7 +71,7 @@ test('actual reusable plan gates the archive and emits a separate Linux deferral
   const upload=source.split('\n  upload:')[1].split('\n  nightly:')[0];
   assert.match(source,/final-dev-recheck:[\s\S]*?default: false/);
   assert.match(plan,/steps\.plan\.outputs\.upload == 'true' && \(!inputs\.final-dev-recheck \|\| steps\.latest\.outputs\.ship == 'true'\)/);
-  assert.match(plan,/if: inputs\.final-dev-recheck && steps\.plan\.outputs\.upload == 'true'\n\s+uses: mohanpednekar\/\.github\/actions\/mac-dev-preflight@c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56/);
+  assert.match(plan,/if: inputs\.final-dev-recheck && steps\.plan\.outputs\.upload == 'true'\n\s+uses: mohanpednekar\/\.github\/actions\/mac-dev-preflight@224931c8e7378eecdb6c7a7e7b065199c153de4e/);
   assert.match(marker,/needs: plan\n\s+if: needs\.plan\.outputs\.deferred == 'true'\n\s+runs-on: ubuntu-latest/);
   assert.match(upload,/needs: plan\n\s+if: needs\.plan\.outputs\.upload == 'true'/);
 });
