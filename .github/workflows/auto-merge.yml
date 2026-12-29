@@ -2,6 +2,8 @@
 # latest commit, using GitHub auto-merge so the repo's own branch rules (reviews, resolved threads,
 # code scanning) still have the last word. Never for drafts, forks, outside contributors, a PR
 # carrying a hold label, or one whose branch or changed files match the caller's exclusions.
+# Codex and Dot branches always require explicit reviewed merging: CI completion
+# can precede an asynchronous independent review receipt.
 #
 # On every call it looks at the PR as it is now: if it's eligible and every named CI workflow has
 # succeeded on its head commit, auto-merge is turned on; otherwise it's turned off. So a new push
@@ -168,6 +170,12 @@ jobs:
             case "$allowed" in *",$author,"*) ;; *) reason="it's by $author, who isn't on the list" ;; esac
             [ -z "$reason" ] && [ "$head_repo" != "$REPO" ] && reason="it comes from a fork"
             [ -z "$reason" ] && [ "$draft" = true ] && reason="it's a draft"
+            if [ -z "$reason" ]; then
+              # Agent-authored branches share the maintainer's GitHub login.
+              # Never arm them merely because CI is already green; a review
+              # bot can post findings after the automatic merge would finish.
+              case "$branch" in codex/*|dot/*) reason="agent branch requires explicit reviewed merge" ;; esac
+            fi
             if [ -z "$reason" ]; then
               for l in "${holds[@]}"; do
                 grep -qxF -- "$l" <<<"$labels" && { reason="it has the $l label"; break; }
