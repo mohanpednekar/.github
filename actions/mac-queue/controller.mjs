@@ -1,6 +1,8 @@
 // One durable admission controller for every registered macOS workflow.
 // No signing secrets leave the application repositories.
 import { randomUUID } from 'node:crypto';
+import { projectContract, deferralContract } from './project-contracts.mjs';
+export { devGates } from './project-contracts.mjs';
 
 // Artifact existence is scheduling evidence only. The consumer downloads
 // and validates the receipt contents before any Mac or promotion.
@@ -16,22 +18,6 @@ export function devReceiptPresent(data,runId,sha,now=Date.now()) {
     throw new Error('Mismatched Dev receipt metadata');
   return Date.parse(a.expires_at)>now;
 }
-// This is the current reviewed Linux proof contract for the two registered
-// game repositories. Unknown projects do not silently inherit a weaker gate.
-// Only native Dev proof belongs here; the path-filtered web publication gate is separate.
-// Updating workflow identities/job sets is a reviewed source change, not an
-// automatic trust of a new check name or a PR's untrusted metadata.
-export const devGates = Object.freeze({
-  'mohanpednekar/tens': [
-    {id:303675744,path:'.github/workflows/ci.yml',event:'push',jobs:['test']},
-    {id:303309088,path:'dynamic/github-code-scanning/codeql',event:'dynamic',
-      jobs:['Analyze (actions)','Analyze (c-cpp)','Analyze (java-kotlin)','Analyze (javascript-typescript)','Analyze (ruby)']},
-  ],
-  'mohanpednekar/sutark': [
-    {id:461589360,path:'.github/workflows/ci.yml',event:'push',jobs:['Puzzle engine tests','Script tests']},
-    {id:462143716,path:'.github/workflows/codeql.yml',event:'push',jobs:['Analyze (actions)','Analyze (javascript-typescript)','Analyze (python)']},
-  ],
-});
 const completeList = (data,key)=>Array.isArray(data?.[key]) && data.total_count===data[key].length;
 const exactRun = (r,repo,branch,sha,gate)=>r?.workflow_id===gate.id && r.path===gate.path &&
   r.event===gate.event && r.head_sha===sha && r.head_branch===branch &&
@@ -41,7 +27,7 @@ const greenRun = r=>r.status==='completed' && r.conclusion==='success';
 // Run and required-job checks are strictly exact, complete and latest. A
 // newer pending/rerun or unknown provider is never replaced by old success.
 export async function exactDevGreen(repo,branch,sha,{runs,jobs,run}) {
-  const gates=devGates[repo];
+  const gates=projectContract(repo)?.devGates;
   if (!gates || branch!=='main' || !/^[a-f0-9]{40}$/.test(sha)) return false;
   for (const gate of gates) {
     const list=await runs(repo,gate,branch,sha);
@@ -82,13 +68,11 @@ const dropped = j => mac(j) && j.conclusion === 'cancelled' &&
 // A normal run has an absent or skipped marker. A successful explicit marker
 // is trusted only on the exact terminal automatic Dev grant, with no Mac work.
 export function devDeferred(run,jobs,a) {
-  const name=a.repository==='mohanpednekar/sutark'?'testflight / dev-deferred':'dev-deferred';
+  const {marker: name, prerequisite, archive}=deferralContract(a.repository);
   const rows=jobs.filter(j=>j.name===name);
   if (!rows.length) return false;
   if (rows.length===1 && rows[0].conclusion==='skipped') return false;
   const marker=rows[0];
-  const prerequisite=a.repository==='mohanpednekar/sutark'?'testflight / plan':'dev-current';
-  const archive=a.repository==='mohanpednekar/sutark'?'testflight / upload':'ios';
   const before=jobs.filter(j=>j.name===prerequisite);
   const upload=jobs.filter(j=>j.name===archive);
   const skipped=j=>j.conclusion==='skipped' && !j.runner_name && !j.runner_id && !j.steps?.length;

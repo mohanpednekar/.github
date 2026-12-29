@@ -1,7 +1,8 @@
 # Shared basics for all my repos
 
 One place for everything that applies to every repository I work on, so each repo gets the basics
-right without copying them. **Nothing here is specific to one repo.** Each repo keeps its own rules,
+right without copying them. Shared policy is generic; the reviewed release registry contains only
+necessary per-repository admission contracts. Each repo keeps its own rules,
 commands and overrides in its own files; where the two differ, the repo wins, except that game-specific rules must comply with the Game Constitution.
 
 ## What's here
@@ -62,6 +63,17 @@ Every repo that calls `label-community-issues.yml` labels outside issues `commun
 my repos: [open community issues](https://github.com/issues?q=is%3Aissue+is%3Aopen+label%3Acommunity+user%3Amohanpednekar).
 
 
+## Repository boundary
+
+Keep community defaults, cross-repository engineering policy, reviewed action adapters,
+and reusable CI orchestration here. Puzzle and incremental game engines, runtime
+services, commerce identities, player data, progression, and visual assets belong in
+their respective game or separately versioned library/service repositories. Do not
+register private applications with this public controller. Keep future private
+project admission state segregated; do not publish private repo identifiers or
+configuration. Do not move or rename existing action/workflow entry points without
+a reviewed compatibility plan and drained migration.
+
 ## Shared macOS scheduling (opt-in)
 
 The Linux-only `.github/workflows/mac-queue.yml` is a single durable admission controller,
@@ -76,7 +88,8 @@ Automatic Dev grants require exact successful Linux proof of the **current main*
 TENS CI and default CodeQL, SuTark CI and CodeQL. Web preview is separately path-filtered
 and remains required by web publication, not native admission; an absent or failed web
 run is never represented as green. The reviewed workflow
-identities and required Linux jobs are pinned in `actions/mac-queue/controller.mjs`; a
+identities, required Linux jobs, deferral markers and advisory input exclusions live in the isolated
+`actions/mac-queue/project-contracts.mjs` registry; the scheduler itself is generic. A
 missing, skipped, red, pending or unverifiable gate delays that repository but does not
 block a different green build. New registered projects need their own reviewed proof
 contract. The controller rechecks evidence and HEAD immediately before a grant,

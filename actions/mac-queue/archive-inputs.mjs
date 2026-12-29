@@ -2,31 +2,10 @@
 // this value as proof of archive equivalence: runtime configuration, signing,
 // toolchain, resolved dependencies and actual signed receipt are separate.
 import { createHash } from 'node:crypto';
+import { projectContract } from './project-contracts.mjs';
 
 const SCHEMA = 'archive-source-observation-v1';
 const SHA = /^[a-f0-9]{40}$/;
-const instructions = ['.github/copilot-instructions.md', 'AGENTS.md', 'CLAUDE.md', 'README.md'];
-// These exact exclusions are intentionally narrow and versioned. They are advisory
-// until archive jobs are constrained to a real input projection. Unknown paths
-// always participate, including all package metadata, app assets and resources.
-const exclusions = Object.freeze({
-  'mohanpednekar/tens': Object.freeze([...instructions,
-    '.github/workflows/ios-native-tests.yml',
-    '.github/workflows/native-validation.yml',
-    'graphify-out/.graphify_labels.json',
-    'graphify-out/.graphify_labels.json.sig',
-    'graphify-out/.graphify_labels.pending.json',
-    'graphify-out/.graphify_partition_cache.json',
-    'graphify-out/GRAPH_REPORT.md',
-    'graphify-out/graph.html',
-    'graphify-out/graph.json',
-  ]),
-  'mohanpednekar/sutark': Object.freeze([...instructions,
-    '.github/workflows/native-tests.yml',
-    '.github/workflows/native-validation.yml',
-    'tools/native-queue.test.mjs',
-  ]),
-});
 
 const compareBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const gitTreeHash = bytes => createHash('sha1')
@@ -86,10 +65,11 @@ function verifyCompleteTree(expectedTreeSha, response) {
  * and an actual enforced input projection are not yet produced by callers.
  */
 export function observeArchiveSource({ repo, expectedTreeSha, response } = {}) {
-  if (typeof repo !== 'string' || !Object.hasOwn(exclusions, repo))
+  const contract = projectContract(repo);
+  if (!contract)
     throw new Error('Unknown archive source policy');
   const all = verifyCompleteTree(expectedTreeSha, response);
-  const ignored = exclusions[repo].slice().sort(compareBytes);
+  const ignored = contract.archiveExclusions.slice().sort(compareBytes);
   const ignoredSet = new Set(ignored);
   const files = all.filter(node => !ignoredSet.has(node.path))
     .sort((a, b) => compareBytes(a.path, b.path))
