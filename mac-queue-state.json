@@ -77,7 +77,8 @@
       "sha": "15e37d69a421a080ed114d086fe7add77101f429",
       "at": 1798518106957,
       "runId": 52447433737,
-      "conclusion": "failure"
+      "conclusion": "failure",
+      "checked": true
     },
     "mohanpednekar/sutark:nightly": {
       "slot": "20816",
