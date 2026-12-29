@@ -6,9 +6,8 @@
     "key": "mohanpednekar/tens:nightly",
     "slot": "20816",
     "sha": "f6495619c483a18b251294e7085e8ef0b7f82d36",
-    "runAttempt": 2,
-    "runId": 52420823894,
-    "retryAttempt": 3
+    "runAttempt": 3,
+    "runId": 52420823894
   },
   "completed": {
     "mohanpednekar/logiverse:dev": {
