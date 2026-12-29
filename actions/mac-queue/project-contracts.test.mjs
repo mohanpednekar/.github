@@ -21,3 +21,10 @@ test('unknown legacy grant retains old marker shape without admission proof', ()
   });
   assert.ok(Object.isFrozen(deferralContract('unknown/app')));
 });
+
+// Renaming the game does not widen exact proof to another repository.
+test('new sibling contracts use reviewed exact gates without changing prior identity',()=>{
+  assert.deepEqual(projectContract('mohanpednekar/pentastellar').devGates,projectContract('mohanpednekar/sutark').devGates);
+  assert.deepEqual(projectContract('mohanpednekar/panchatarka').devGates,[{id:473225668,path:'.github/workflows/ci.yml',event:'push',jobs:['scaffold']}]);
+  assert.equal(projectContract('other/panchatarka'),undefined);
+});
