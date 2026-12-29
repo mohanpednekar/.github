@@ -89,7 +89,11 @@ test('delayed draft verdict cannot overwrite a ready or changed PR status',()=>{
 test('model step is behind exact parent and fresh PR checks; stale review verdict is refused',()=>{
   const brief=fullShell('review','verdict','Write the review brief');assert.match(brief,/git rev-parse HEAD\^1/);assert.match(brief,/git rev-parse HEAD\^2/);assert.match(brief,/rm -rf -- \.cross-review/);assert.match(brief,/\.base\.sha == \$base/);
   const env={PR:'7',HEAD_SHA:HEAD,BASE_SHA:BASE,PLAN_RESULT:'success',REVIEW_RESULT:'success',SKIP:'false',REVIEWERS:'claude',IS_DRAFT:'false',PAID_DISABLED:'false',SUBSCRIPTION_BLOCKED:'false',MISSING:'',MODE:'normal'};
-  const r=run(verdict,env,fixture({base:'c'.repeat(40)}));assert.notEqual(r.status,0);assert.match(r.log,/state=error/);assert.doesNotMatch(r.log,/state=success/);
+  for(const current of [fixture({base:'c'.repeat(40)}),fixture({head:'c'.repeat(40)}),fixture({draft:true}),fixture({state:'closed'})]){
+    for(const extra of [{},{REVIEW_RESULT:'failure'},{SUBSCRIPTION_BLOCKED:'true'}]){
+      const r=run(verdict,{...env,...extra},current);assert.equal(r.status,0,r.stderr);assert.doesNotMatch(r.log,/statuses/);assert.match(r.stdout,/stale/);
+    }
+  }
 });
 
 test('real merge tree guard rejects changed parent before preparing brief; removes untrusted brief symlink',()=>{

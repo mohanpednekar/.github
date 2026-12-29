@@ -512,6 +512,15 @@ jobs:
             msg="Claude review deferred until this PR is ready."
             summary "$msg"; status pending "$msg"; exit 0
           fi
+          # Do not overwrite a newer review status with any stale ready verdict.
+          current=$(gh api "repos/$REPO/pulls/$PR")
+          if ! jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg repo "$REPO" \
+            '.state == "open" and .draft == false and .head.sha == $head and .base.sha == $base and .head.repo.full_name == $repo' \
+            <<<"$current" >/dev/null; then
+            msg="Ready review is stale; leaving current statuses untouched."
+            summary "$msg"; echo "::notice::$msg"; exit 0
+          fi
+
           if [ "$SUBSCRIPTION_BLOCKED" = true ]; then
             msg="Claude subscription extra usage not verified disabled; no automated review was run."
             summary "$msg"; echo "::error::$msg"; status error "$msg"; exit 1
@@ -529,15 +538,6 @@ jobs:
             msg="Claude's review didn't finish (review job: $REVIEW_RESULT)."
             summary "$msg See $RUN_URL. Re-run it once the cause is fixed."; echo "::error::$msg"
             status error "$msg"; exit 1
-          fi
-
-          # Do not attach a verdict to an outdated head/base after a concurrent push or merge.
-          current=$(gh api "repos/$REPO/pulls/$PR")
-          if ! jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg repo "$REPO" \
-            '.state == "open" and .draft == false and .head.sha == $head and .base.sha == $base and .head.repo.full_name == $repo' \
-            <<<"$current" >/dev/null; then
-            msg="PR changed after review; exact review required again."
-            summary "$msg"; status error "$msg"; exit 1
           fi
 
           # A concurrent run may have recorded the adversarial review while this one was running.
