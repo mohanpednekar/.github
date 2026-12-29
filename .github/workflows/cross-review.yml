@@ -96,6 +96,10 @@
 #          (github.event.comment.user.login == 'chatgpt-codex-connector[bot]' ||
 #           contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
 #       uses: mohanpednekar/.github/.github/workflows/cross-review.yml@main
+#       with:
+#         # Set this repository variable to true only after the owner verifies that
+#         # Claude subscription extra usage is disabled. Missing defaults to false.
+#         subscription-extra-usage-disabled: ${{ vars.CLAUDE_SUBSCRIPTION_EXTRA_USAGE_DISABLED == 'true' }}
 #       secrets:
 #         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 #         # Do not pass ANTHROPIC_API_KEY; automated reviews must use the subscription.
@@ -496,6 +500,15 @@ jobs:
                summary "$msg"; status success "$msg"; exit 0 ;;
           esac
           if [ "$IS_DRAFT" = true ]; then
+            # The same head may have become ready and already passed a newer
+            # review while this draft verdict was queued. Leave it untouched.
+            current=$(gh api "repos/$REPO/pulls/$PR")
+            if ! jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg repo "$REPO" \
+              '.state == "open" and .draft == true and .head.sha == $head and .base.sha == $base and .head.repo.full_name == $repo' \
+              <<<"$current" >/dev/null; then
+              msg="Deferred draft review is stale; leaving current statuses untouched."
+              summary "$msg"; echo "::notice::$msg"; exit 0
+            fi
             msg="Claude review deferred until this PR is ready."
             summary "$msg"; status pending "$msg"; exit 0
           fi

@@ -74,10 +74,17 @@ test('draft and quota gates stay distinct; legacy API never authorizes a model',
 });
 test('verdict reports pending draft or errors for payment risk, never a pass',()=>{
   const env={PR:'7',HEAD_SHA:HEAD,BASE_SHA:BASE,PLAN_RESULT:'success',REVIEW_RESULT:'skipped',SKIP:'false',REVIEWERS:'claude',IS_DRAFT:'false',PAID_DISABLED:'false',SUBSCRIPTION_BLOCKED:'false',MISSING:'',MODE:'normal'};
-  const draft=run(verdict,{...env,IS_DRAFT:'true'});assert.equal(draft.status,0,draft.stderr);assert.match(draft.log,/state=pending/);assert.doesNotMatch(draft.log,/state=success/);
+  const draft=run(verdict,{...env,IS_DRAFT:'true'},fixture({draft:true}));assert.equal(draft.status,0,draft.stderr);assert.match(draft.log,/state=pending/);assert.doesNotMatch(draft.log,/state=success/);
   for(const extra of [{PAID_DISABLED:'true',MISSING:'CLAUDE_CODE_OAUTH_TOKEN'},{SUBSCRIPTION_BLOCKED:'true'}]){
     const r=run(verdict,{...env,...extra});assert.notEqual(r.status,0);assert.match(r.log,/state=error/);assert.doesNotMatch(r.log,/state=success/);
   }
+});
+test('delayed draft verdict cannot overwrite a ready or changed PR status',()=>{
+  const env={PR:'7',HEAD_SHA:HEAD,BASE_SHA:BASE,PLAN_RESULT:'success',REVIEW_RESULT:'skipped',SKIP:'false',REVIEWERS:'claude',IS_DRAFT:'true',PAID_DISABLED:'false',SUBSCRIPTION_BLOCKED:'false',MISSING:'',MODE:'normal'};
+  for(const current of [fixture(),fixture({draft:true,head:'c'.repeat(40)}),fixture({draft:true,base:'c'.repeat(40)}),fixture({draft:true,state:'closed'})]){
+    const r=run(verdict,env,current); assert.equal(r.status,0,r.stderr);assert.doesNotMatch(r.log,/statuses/);assert.match(r.stdout,/stale/);
+  }
+  assert.match(workflow,/subscription-extra-usage-disabled: \$\{\{ vars\.CLAUDE_SUBSCRIPTION_EXTRA_USAGE_DISABLED == 'true' \}\}/);
 });
 test('model step is behind exact parent and fresh PR checks; stale review verdict is refused',()=>{
   const brief=fullShell('review','verdict','Write the review brief');assert.match(brief,/git rev-parse HEAD\^1/);assert.match(brief,/git rev-parse HEAD\^2/);assert.match(brief,/rm -rf -- \.cross-review/);assert.match(brief,/\.base\.sha == \$base/);
