@@ -4,7 +4,7 @@ import { nonNativePanchaReader } from './pancha-observed-head.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
-  REQUEST_REPO: requestRepo, REQUEST_TASK: requestTask, REQUEST_VERSION: requestVersion, GITHUB_RUN_ID: runId }=process.env;
+  MAC_QUEUE_DRAIN_ONLY: drainOnly, REQUEST_REPO: requestRepo, REQUEST_TASK: requestTask, REQUEST_VERSION: requestVersion, GITHUB_RUN_ID: runId }=process.env;
 if (!stateToken || !runnerToken) throw new Error('Queue credentials are missing; nothing will be admitted.');
 const owner=repository.split('/')[0];
 const projects=readConfig(raw,owner);
@@ -125,7 +125,7 @@ async function manualWaiting() {
   }
   return false;
 }
-const result=await drain({step: manual=>tick({state,projects,api,save,manual}),
+const result=await drain({step: manual=>tick({state,projects,api,save,manual,admitNew:drainOnly!=='true'}),
   manual, shouldYield: manualWaiting, watchIdle: true, report: status=>console.log(JSON.stringify(status))});
 if(result.status.endsWith('uncertain')) throw new Error('Admission state is uncertain; fail closed. Inspect the recorded request before attempting recovery.');
 // Hand over to the next controller run ourselves: cron alone has left the queue unattended for hours.
