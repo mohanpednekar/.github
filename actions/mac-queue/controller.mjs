@@ -138,6 +138,18 @@ export const emptyState = (now=Date.now()) => ({active:null, completed:{}, manua
 const day = n => Math.floor(n / 86400000);
 const week = n => Math.floor((day(n) + 3) / 7); // UTC week starts Monday
 const idOf = (p,t) => p.repository + ':' + t.id;
+// A repository transfer retains historical records under the old exact key.
+// For the new Studio Pancha Dev key, even a mistakenly copied legacy record
+// is not completion evidence. Only finalization of an actually admitted
+// Studio Dev grant writes its canonical provenance, never a migration.
+const studioPanchaDev = (repository,task)=>repository==='Mohan-Pednekar-Studio/panchatarka' && task==='dev';
+function completionFor(p,t,state) {
+  const last=state.completed[idOf(p,t)];
+  if (studioPanchaDev(p.repository,t.id) && t.trigger==='change' &&
+      last?.admittedRepository!==p.repository) return undefined;
+  return last;
+}
+
 const coolingDown = (state,key,slot,now) => state.cooldowns?.[key]?.slot===slot &&
   Number.isFinite(state.cooldowns[key].until) && now<state.cooldowns[key].until;
 // Share the exact build-eligibility rule with terminal deferral. This
@@ -145,7 +157,7 @@ const coolingDown = (state,key,slot,now) => state.cooldowns?.[key]?.slot===slot 
 async function changeDue(p,t,sha,state,api,now) {
   const key=idOf(p,t);
   if (coolingDown(state,key,sha,now)) return false;
-  const last=state.completed[key];
+  const last=completionFor(p,t,state);
   if (last?.slot!==sha) return true;
   if (last.conclusion!=='failure' || last.checked || !last.runId) return false;
   return onlyMissedMac(await api.jobs(p.repository,last.runId));
@@ -268,7 +280,10 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     }
     const receipt=admittedTask?.trigger==='change' && run.conclusion==='success'
       ? {devReceipt:await api.devReceipt(a.repository,a.runId,a.sha)} : {};
-    state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion,...receipt};
+    const canonicalProvenance=admittedTask?.trigger==='change' &&
+      studioPanchaDev(a.repository,admittedTask.id) && a.key===a.repository+':dev'
+      ? {admittedRepository:a.repository} : {};
+    state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion,...receipt,...canonicalProvenance};
     if (state.cooldowns) delete state.cooldowns[a.key];
     state.active=null;
     await save(state);
@@ -293,7 +308,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
         continue;
       }
       const slot=t.trigger==='change'?sha:t.trigger==='daily'?String(day(now)):String(week(now));
-      const last=state.completed[key];
+      const last=completionFor(p,t,state);
       if (coolingDown(state,key,slot,now)) continue;
       // A terminal real failure keeps the previous verified Nightly.
       // Any new Dev during the same UTC daily slot does not reopen it.

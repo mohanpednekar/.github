@@ -46,8 +46,8 @@ const fixture=(patch={})=>{
 };
 function receipt(repo=REPO) {
   const metadata={id:ID,full_name:repo,private:false};
-  const last={slot:BASE,sha:BASE,conclusion:'success',devReceipt:true,runId:90};
-  const run={id:90,workflow_id:123,run_attempt:1,status:'completed',conclusion:'success',path:CALLER,
+  const last={slot:BASE,sha:BASE,conclusion:'success',devReceipt:true,runId:90,...(repo===STUDIO?{admittedRepository:repo}:{})};
+  const run={id:90,workflow_id:repo===STUDIO?473535141:123,run_attempt:1,status:'completed',conclusion:'success',path:CALLER,
     head_sha:BASE,head_branch:'main',event:'workflow_dispatch',display_title:'macq:grant',repository:{...metadata},head_repository:{...metadata}};
   const common={run_id:90,run_attempt:1,head_sha:BASE,head_branch:'main',status:'completed',conclusion:'success'};
   const jobs={total_count:2,jobs:[
@@ -203,4 +203,70 @@ test('manual task bypasses skip; exact green required before classifying',async(
   assert.equal(r.task,'screenshots');
   const y=scheduler({green:false});await y.step();
   assert.ok(!y.calls.some(c=>c[0]==='observed'));
+});
+
+
+test('Studio receipt cannot reuse predecessor state even if GitHub now reports the new owner',async()=>{
+  for(const old of [undefined,REPO,'other/repo']){
+    const x=readerFixture(STUDIO);
+    if(old===undefined)delete x.e.last.admittedRepository;
+    else x.e.last.admittedRepository=old;
+    assert.equal(baselineReceipt(x.e),false);
+    assert.equal(await x.read(x.args),false);
+    assert.deepEqual(x.calls,[],'reject predecessor state before live receipt reads');
+    assert.deepEqual(x.reports,[]);
+  }
+  const current=readerFixture(STUDIO);
+  assert.equal(baselineReceipt(current.e),true);
+  assert.equal(await current.read(current.args),true);
+  current.e.run.workflow_id=7;current.e.latest.workflow_runs[0].workflow_id=7;
+  assert.equal(baselineReceipt(current.e),false,'unknown Studio workflow ID cannot certify receipt');
+  const personal=receipt();
+  assert.equal(baselineReceipt(personal),true,'existing personal records remain usable before transfer');
+  personal.last.admittedRepository=STUDIO;
+  assert.equal(baselineReceipt(personal),false);
+});
+
+
+test('first Studio Dev is independently admitted even if predecessor completion was copied under new key',async()=>{
+  for(const copied of [false,true]){
+    const state=emptyState(now),calls=[];
+    const previous={sha:HEAD,slot:HEAD,runId:90,conclusion:'success',devReceipt:true};
+    state.completed[REPO+':dev']=structuredClone(previous);
+    if(copied)state.completed[STUDIO+':dev']=structuredClone(previous);
+    const project={repository:STUDIO,branch:'main',tasks:[{id:'dev',workflow:'testflight.yml',trigger:'change'}]};
+    const api={head:async()=>HEAD,green:async()=>true,hasActive:async()=>false,
+      nonNativeDev:async args=>{calls.push(['observe',args]);return !!args.last;},
+      dispatch:async(repo,workflow,branch,inputs)=>{calls.push(['dispatch',repo,inputs]);return 91;},
+      run:async()=>({id:91,head_sha:HEAD,run_attempt:1,status:'completed',conclusion:'success'}),
+      jobs:async()=>[],devReceipt:async()=>true};
+    const step=()=>tick({state,projects:[project],api,save:async()=>{},now,uuid:()=> 'new'});
+    assert.equal((await step()).status,'dispatched');
+    assert.equal(calls[0][1].last,undefined);
+    assert.equal(state.active.repository,STUDIO);
+    assert.deepEqual(state.completed[REPO+':dev'],previous);
+    assert.equal((await step()).status,'finished');
+    assert.deepEqual(state.completed[REPO+':dev'],previous);
+    assert.equal(state.completed[STUDIO+':dev'].admittedRepository,STUDIO);
+    assert.equal(state.completed[STUDIO+':dev'].runId,91);
+    assert.equal((await step()).status,'idle');
+  }
+});
+test('unrelated active immutable grant receives no Studio provenance and no new admission reads',async()=>{
+  const state=emptyState(now),calls=[];
+  const other={repository:'mohanpednekar/tens',branch:'main',tasks:[{id:'dev',workflow:'store-release.yml',trigger:'change'}]};
+  const studio={repository:STUDIO,branch:'main',tasks:[{id:'dev',workflow:'testflight.yml',trigger:'change'}]};
+  state.active={repository:other.repository,workflow:'store-release.yml',queueId:'live',sha:BASE,
+    slot:BASE,key:other.repository+':dev',runId:500,runAttempt:1};
+  const snapshot=structuredClone(state.active);
+  const api={run:async()=>({status:'in_progress',run_attempt:1}),
+    jobs:async()=>[],devReceipt:async()=>true,
+    head:async()=>{calls.push('head');throw Error('must not inspect pending');},
+    dispatch:async()=>{calls.push('dispatch');throw Error('must not dispatch');}};
+  const step=()=>tick({state,projects:[studio,other],api,save:async()=>{},now,uuid:()=> 'new'});
+  assert.equal((await step()).status,'active');assert.deepEqual(state.active,snapshot);
+  api.run=async()=>({id:500,head_sha:BASE,run_attempt:1,status:'completed',conclusion:'success'});
+  assert.equal((await step()).status,'finished');
+  assert.equal(state.completed[other.repository+':dev'].admittedRepository,undefined);
+  assert.deepEqual(calls,[]);
 });

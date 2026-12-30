@@ -81,6 +81,7 @@ const contracts = freeze({
   'mohanpednekar/puzzall': personalContracts['mohanpednekar/pentastellar'],
   'Mohan-Pednekar-Studio/tens': personalContracts['mohanpednekar/tens'],
   'Mohan-Pednekar-Studio/pentastellar': personalContracts['mohanpednekar/pentastellar'],
+  'Mohan-Pednekar-Studio/puzzall': personalContracts['mohanpednekar/pentastellar'],
   'Mohan-Pednekar-Studio/panchatarka': personalContracts['mohanpednekar/panchatarka'],
 });
 export const projectContract = repo =>

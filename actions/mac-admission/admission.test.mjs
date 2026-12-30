@@ -51,3 +51,17 @@ test('prospective Puzzall caller cannot acquire a predecessor lease or another r
   assert.equal(admitted(newState,oldIdentity),false);
   assert.equal(admitted(newState,newIdentity),true);
 });
+
+test('Studio Puzzall reads the same central state and cannot consume a personal Puzzall grant',async()=>{
+  const prior='mohanpednekar/puzzall',repo='Mohan-Pednekar-Studio/puzzall';
+  const oldIdentity={...identity,repository:prior},newIdentity={...identity,repository:repo};
+  const oldState={active:{...oldIdentity,runId:12}},newState={active:{...newIdentity,runId:12}};
+  const calls=[];
+  const fetcher=async url=>{calls.push(url);return {ok:true,json:async()=>({encoding:'base64',content:Buffer.from(JSON.stringify(newState)).toString('base64')})}};
+  assert.deepEqual(await readQueueState(repo,'test-only',fetcher),newState);
+  assert.deepEqual(calls,['https://api.github.com/repos/mohanpednekar/.github/contents/mac-queue-state.json?ref=mac-queue-state']);
+  assert.equal(admitted(oldState,newIdentity),false);
+  assert.equal(admitted(newState,oldIdentity),false);
+  assert.equal(admitted(newState,newIdentity),true);
+  await assert.rejects(waitForAdmission({identity:newIdentity,read:async()=>oldState,attempts:1,sleep:async()=>{}}),/No matching/);
+});

@@ -32,7 +32,7 @@ test('new sibling contracts use reviewed exact gates without changing prior iden
 
 test('known callers use the same central state and stable identity',()=>{
   const owner='Mohan-Pednekar-Studio';
-  for(const name of ['tens','pentastellar','panchatarka']){
+  for(const name of ['tens','pentastellar','puzzall','panchatarka']){
     const a='mohanpednekar/'+name,b=owner+'/'+name;
     assert.equal(queueStatePath(a),queueStatePath(b));
     assert.equal(projectContract(a).repositoryId,projectContract(b).repositoryId);
@@ -45,7 +45,7 @@ test('known callers use the same central state and stable identity',()=>{
   assert.throws(()=>queueStatePath('other/tens'),/Unregistered/);
 });
 
-test('Puzzall is only the prospective personal alias of the same independently reviewed repository',()=>{
+test('Puzzall personal and prospective Studio aliases share the same independently reviewed repository',()=>{
   const previous='mohanpednekar/pentastellar', next='mohanpednekar/puzzall';
   const contract=projectContract(next);
   assert.equal(contract,projectContract(previous));
@@ -63,8 +63,15 @@ test('Puzzall is only the prospective personal alias of the same independently r
     {id:1504612837,private:true,full_name:next},
     null
   ]) assert.throws(()=>verifyRepositoryIdentity(next,metadata),/Unverified/);
-  assert.equal(projectContract('Mohan-Pednekar-Studio/puzzall'),undefined);
+  const studio='Mohan-Pednekar-Studio/puzzall';
+  assert.equal(projectContract(studio),contract);
+  assert.equal(queueStatePath(studio),queueStatePath(next));
+  assert.doesNotThrow(()=>verifyRepositoryIdentity(studio,{id:1504612837,private:false,full_name:studio}));
+  for(const full_name of [previous,next,'Mohan-Pednekar-Studio/pentastellar','Mohan-Pednekar-Studio/Puzzall'])
+    assert.throws(()=>verifyRepositoryIdentity(studio,{id:1504612837,private:false,full_name}),/Unverified/);
+  assert.throws(()=>verifyRepositoryIdentity(studio,{id:1516889559,private:false,full_name:studio}),/Unverified/);
+  assert.throws(()=>verifyRepositoryIdentity(studio,{id:1504612837,private:true,full_name:studio}),/Unverified/);
   assert.equal(projectContract('mohanpednekar/Puzzall'),undefined);
-  assert.throws(()=>queueStatePath('Mohan-Pednekar-Studio/puzzall'),/Unregistered/);
+  assert.throws(()=>queueStatePath('Mohan-Pednekar-Studio/Puzzall'),/Unregistered/);
   assert.throws(()=>verifyRepositoryIdentity(previous,{id:1504612837,private:false,full_name:next}),/Unverified/);
 });
