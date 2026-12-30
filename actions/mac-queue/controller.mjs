@@ -168,7 +168,7 @@ async function greenChange(p,sha,api) {
   catch { return false; }
 }
 // Polling steps never select another item while the admitted child is not terminal.
-export async function tick({state, projects, api, save, now=Date.now(), manual, uuid=randomUUID}) {
+export async function tick({state, projects, api, save, now=Date.now(), manual, uuid=randomUUID, admitNew=true}) {
   if (manual) {
     const project = projects.find(p => p.repository === manual.repository);
     const task = project?.tasks.find(t => t.id === manual.task && t.trigger === 'manual');
@@ -290,6 +290,9 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     // Report this exact outcome before looking at other work on the next tick.
     return {status:'finished',runId:a.runId,conclusion:run.conclusion};
   }
+  // Migration drain: finalize only the existing active grant. A pending manual
+  // request can be recorded above and copied unchanged; never admit a new one.
+  if (!admitNew) return {status:'drained'};
   // Initial migration and recovery: bail out if any tracked legacy or manually
   // started Mac-bearing workflow is still running. No job is ever cancelled.
   for (const p of projects) {
@@ -408,7 +411,7 @@ export async function drain({step, manual=null, now=Date.now, pause=ms=>new Prom
     result=await step(manual);
     manual=null;
     report(result);
-    if (result.status.endsWith('uncertain')) return result;
+    if (result.status.endsWith('uncertain') || result.status==='drained') return result;
     if (result.status==='idle' && !watchIdle) return result;
     if (result.status==='finished') continue;
     const delay=Math.min(pollMs,expires-now());
@@ -422,5 +425,5 @@ export async function drain({step, manual=null, now=Date.now, pause=ms=>new Prom
 // (one at a time: the workflow's concurrency group queues it), unless a dispatched run is
 // already waiting to take over. An uncertain result fails closed and starts nothing.
 export function shouldRelay(result, waiting) {
-  return !result.status.endsWith('uncertain') && result.status!=='yielded-to-manual' && !waiting;
+  return !result.status.endsWith('uncertain') && result.status!=='yielded-to-manual' && result.status!=='drained' && !waiting;
 }

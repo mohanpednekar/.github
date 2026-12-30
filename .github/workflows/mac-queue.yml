@@ -40,6 +40,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           MAC_QUEUE_TOKEN: ${{ secrets.MAC_QUEUE_TOKEN }}
+          MAC_QUEUE_DRAIN_ONLY: ${{ vars.MAC_QUEUE_DRAIN_ONLY }}
           MAC_QUEUE_TARGETS: ${{ vars.MAC_QUEUE_TARGETS }}
           REQUEST_REPO: ${{ inputs.repository }}
           REQUEST_TASK: ${{ inputs.task }}
