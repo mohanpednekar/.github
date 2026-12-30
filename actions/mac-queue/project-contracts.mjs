@@ -64,7 +64,7 @@ const personalContracts = {
   'mohanpednekar/panchatarka': {
     repositoryId: 1516889559,
     devGates: [
-      {id:473225668,path:'.github/workflows/ci.yml',event:'push',jobs:['scaffold']},
+      {id:473225668,path:'.github/workflows/ci.yml',event:'push',jobs:['scaffold','engine-practice']},
     ],
     deferral: {marker:'testflight / dev-deferred',prerequisite:'testflight / plan',archive:'testflight / upload'},
     archiveExclusions: [...instructions],
