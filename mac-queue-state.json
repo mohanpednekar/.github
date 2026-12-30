@@ -1,5 +1,13 @@
 {
-  "active": null,
+  "active": {
+    "repository": "Mohan-Pednekar-Studio/puzzall",
+    "workflow": "native-validation.yml",
+    "queueId": "450b920c-bca8-43bc-9501-5acf60035adf",
+    "key": "Mohan-Pednekar-Studio/puzzall:nightly",
+    "slot": "20817",
+    "sha": "953b7daba5cd126e67383e5ec2a7dc85f0830e1b",
+    "runAttempt": 1
+  },
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "5aa7b98849233700435c82165e3281dd19af5982",
