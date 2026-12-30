@@ -138,6 +138,31 @@ export const emptyState = (now=Date.now()) => ({active:null, completed:{}, manua
 const day = n => Math.floor(n / 86400000);
 const week = n => Math.floor((day(n) + 3) / 7); // UTC week starts Monday
 const idOf = (p,t) => p.repository + ':' + t.id;
+// A reviewed stable repo alias may carry the current week's *source-only*
+// Swift scheduling history, never a signed Dev/Nightly receipt or artifact.
+// No cross-alias grant, provider proof, or state mutation is performed.
+function sourceWeeklySatisfied(p,t,slot,state) {
+  if (t.trigger!=='weekly' || t.id!=='swift' || t.workflow!=='swift-review.yml') return false;
+  const id=projectContract(p.repository)?.repositoryId;
+  if (!id) return false;
+  return Object.entries(state.completed).some(([key,record])=>{
+    if (!key.endsWith(':swift') || key===idOf(p,t)) return false;
+    const repo=key.slice(0,-':swift'.length);
+    return projectContract(repo)?.repositoryId===id && String(record.slot)===slot &&
+      record.conclusion==='success' && Number.isSafeInteger(record.runId) && record.runId>0 &&
+      /^[a-f0-9]{40}$/.test(record.sha??'');
+  });
+}
+// A first Nightly cannot be pinned until this exact registered application
+// alias has a signed Dev receipt. Existing recurring histories retain their
+// established schedule, and a later docs-only Dev does not erase bootstrap.
+function hasOwnDevReceipt(p,state) {
+  return p.tasks.filter(t=>t.trigger==='change').some(t=>{
+    const key=idOf(p,t);
+    return state.firstDevReceipts?.[key]===true ||
+      (state.completed[key]?.conclusion==='success' && state.completed[key]?.devReceipt===true);
+  });
+}
 const coolingDown = (state,key,slot,now) => state.cooldowns?.[key]?.slot===slot &&
   Number.isFinite(state.cooldowns[key].until) && now<state.cooldowns[key].until;
 // Share the exact build-eligibility rule with terminal deferral. This
@@ -268,6 +293,10 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     }
     const receipt=admittedTask?.trigger==='change' && run.conclusion==='success'
       ? {devReceipt:await api.devReceipt(a.repository,a.runId,a.sha)} : {};
+    if (admittedTask?.trigger==='change' && (receipt.devReceipt===true ||
+        (state.completed[a.key]?.conclusion==='success' && state.completed[a.key]?.devReceipt===true))) {
+      state.firstDevReceipts??={}; state.firstDevReceipts[a.key]=true;
+    }
     state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion,...receipt};
     if (state.cooldowns) delete state.cooldowns[a.key];
     state.active=null;
@@ -294,6 +323,10 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       }
       const slot=t.trigger==='change'?sha:t.trigger==='daily'?String(day(now)):String(week(now));
       const last=state.completed[key];
+      if (sourceWeeklySatisfied(p,t,slot,state)) continue;
+      const bootstrap=projectContract(p.repository) && p.tasks.some(task=>task.trigger==='change') &&
+        !hasOwnDevReceipt(p,state);
+      if (t.trigger==='daily' && bootstrap && last?.conclusion!=='success') continue;
       if (coolingDown(state,key,slot,now)) continue;
       // A terminal real failure keeps the previous verified Nightly.
       // Any new Dev during the same UTC daily slot does not reopen it.
@@ -327,7 +360,8 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
         ? Math.min(day(now),Number(last.slot)+1) : day(state.startedAt??now);
       const due=t.trigger==='daily'?firstDay*86400000:(week(now)*7-3)*86400000;
       const late=t.trigger==='change'?0:now-Math.max(due,state.startedAt??now);
-      const priority=t.trigger==='change'?1:late>=24*3600000?0:late>=12*3600000?1.5:3;
+      const priority=t.trigger==='change'?1:t.trigger==='weekly' && bootstrap && !last?3:
+        late>=24*3600000?0:late>=12*3600000?1.5:3;
       candidates.push({p,t,sha,key,slot,priority,age:last?.at||0});
     }
   }

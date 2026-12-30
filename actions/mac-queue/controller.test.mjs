@@ -697,3 +697,68 @@ test('renamed exact gate rejects old-owner redirect metadata and wrong stable re
   r.repository.full_name=repo;r.repository.id=1;assert.equal(await f.check(),false);
   r.repository.id=1504612837;r.head_repository.id=1;assert.equal(await f.check(),false);
 });
+
+test('rename bootstrap waits for its own Dev receipt and does not duplicate completed source-only weekly scans',async()=>{
+  const f=fixture();
+  const repo='mohanpednekar/pentastellar', old='mohanpednekar/sutark';
+  const projects=readConfig(JSON.stringify([{repository:repo,tasks:[
+    {id:'dev',workflow:'ios-testflight.yml',trigger:'change'},
+    {id:'nightly',workflow:'native-validation.yml',trigger:'daily'},
+    {id:'swift',workflow:'swift-review.yml',trigger:'weekly'}
+  ]}]),'mohanpednekar');
+  f.heads[repo]='a'.repeat(40);
+  const late=Date.UTC(2026,11,30,5);
+  const daily=String(Math.floor(late/86400000)), weekly=String(Math.floor((Math.floor(late/86400000)+3)/7));
+  f.state.completed[old+':dev']={slot:'b'.repeat(40),sha:'b'.repeat(40),runId:20,conclusion:'success',devReceipt:true};
+  f.state.completed[old+':nightly']={slot:daily,sha:'b'.repeat(40),runId:21,conclusion:'success'};
+  f.state.completed[old+':swift']={slot:weekly,sha:'b'.repeat(40),runId:22,conclusion:'success'};
+  assert.equal((await f.step({projects,now:late})).status,'dispatched');
+  assert.equal(f.state.active.key,repo+':dev');
+  f.run={id:10,status:'completed',conclusion:'success',run_attempt:1,head_sha:f.heads[repo]};
+  assert.equal((await f.step({projects,now:late})).status,'finished');
+  assert.equal(f.state.firstDevReceipts[repo+':dev'],true);
+  // Even if the latest successful change only proves a docs-only no-op,
+  // the previous signed receipt remains established on this alias.
+  f.state.completed[repo+':dev'].devReceipt=false;
+  assert.equal((await f.step({projects,now:late})).status,'dispatched');
+  assert.equal(f.state.active.key,repo+':nightly');
+  assert.equal(f.state.completed[old+':swift'].runId,22);
+  assert.equal(f.state.completed[repo+':swift'],undefined);
+});
+
+test('source weekly suppression never trusts another repo, failed scan or other slot',async()=>{
+  const repo='mohanpednekar/pentastellar';
+  const projects=readConfig(JSON.stringify([{repository:repo,tasks:[{id:'swift',workflow:'swift-review.yml',trigger:'weekly'}]}]),'mohanpednekar');
+  const late=Date.UTC(2026,11,30,5), weekly=String(Math.floor((Math.floor(late/86400000)+3)/7));
+  for(const [alias,slot,conclusion] of [['mohanpednekar/tens',weekly,'success'],['mohanpednekar/sutark',weekly,'failure'],['mohanpednekar/sutark',String(Number(weekly)-1),'success']]){
+    const f=fixture();f.heads[repo]='a'.repeat(40);
+    f.state.completed[alias+':swift']={slot,sha:'b'.repeat(40),runId:20,conclusion};
+    assert.equal((await f.step({projects,now:late})).status,'dispatched');
+    assert.equal(f.state.active.key,repo+':swift');
+  }
+});
+
+test('failed initial Nightly never substitutes for an exact own alias Dev receipt, even next day',async()=>{
+  const f=fixture(), repo='mohanpednekar/pentastellar', late=Date.UTC(2026,11,30,5);
+  const projects=readConfig(JSON.stringify([{repository:repo,tasks:[
+    {id:'dev',workflow:'ios-testflight.yml',trigger:'change'},
+    {id:'nightly',workflow:'native-validation.yml',trigger:'daily'},
+    {id:'swift',workflow:'swift-review.yml',trigger:'weekly'}
+  ]}]),'mohanpednekar');
+  f.heads[repo]='a'.repeat(40);
+  f.state.completed[repo+':nightly']={slot:String(Math.floor(late/86400000)-1),sha:'b'.repeat(40),runId:20,conclusion:'failure'};
+  assert.equal((await f.step({projects,now:late})).status,'dispatched');
+  assert.equal(f.state.active.key,repo+':dev');
+});
+
+test('PanchaTarka engine practice proof must be exact successful Linux evidence',async()=>{
+  const f=evidence('mohanpednekar/panchatarka');
+  const r=f.runs.get(f.gates[0].id)[0], jobs=f.jobs.get(r.id);
+  assert.equal(await f.check(),true);
+  const engine=jobs.find(j=>j.name==='engine-practice');
+  assert.ok(engine);
+  engine.conclusion='skipped';assert.equal(await f.check(),false);
+  engine.conclusion='success';engine.head_sha='b'.repeat(40);assert.equal(await f.check(),false);
+  engine.head_sha=hash;engine.labels=['macos-26'];assert.equal(await f.check(),false);
+  engine.labels=['ubuntu-latest'];jobs.splice(jobs.indexOf(engine),1);assert.equal(await f.check(),false);
+});
