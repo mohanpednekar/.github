@@ -99,7 +99,8 @@
       "sha": "c9f925457af1d32c535a55732e6f1a0d45124e1a",
       "at": 1798599977209,
       "runId": 52667619908,
-      "conclusion": "failure"
+      "conclusion": "failure",
+      "checked": true
     }
   },
   "manual": [],
