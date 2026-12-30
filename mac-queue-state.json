@@ -1,14 +1,5 @@
 {
-  "active": {
-    "repository": "mohanpednekar/panchatarka",
-    "workflow": "testflight.yml",
-    "queueId": "7b6ad433-ada4-432d-a76a-eb689d0d1f60",
-    "key": "mohanpednekar/panchatarka:dev",
-    "slot": "ff74f9dbd43b0509efebcdb119d5c46cda4c47fe",
-    "sha": "ff74f9dbd43b0509efebcdb119d5c46cda4c47fe",
-    "runAttempt": 1,
-    "runId": 52650471332
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "5aa7b98849233700435c82165e3281dd19af5982",
@@ -102,6 +93,13 @@
       "at": 1798497860095,
       "runId": 52399062631,
       "conclusion": "success"
+    },
+    "mohanpednekar/panchatarka:dev": {
+      "slot": "ff74f9dbd43b0509efebcdb119d5c46cda4c47fe",
+      "sha": "ff74f9dbd43b0509efebcdb119d5c46cda4c47fe",
+      "at": 1798592746877,
+      "runId": 52650471332,
+      "conclusion": "failure"
     }
   },
   "manual": [],
