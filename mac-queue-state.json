@@ -99,7 +99,8 @@
       "sha": "f7ef5155e2981b19a4cde091b48613719092059b",
       "at": 1798628612840,
       "runId": 52735069013,
-      "conclusion": "failure"
+      "conclusion": "failure",
+      "checked": true
     },
     "mohanpednekar/pentastellar:nightly": {
       "slot": "20817",
