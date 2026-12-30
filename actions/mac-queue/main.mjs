@@ -1,5 +1,6 @@
 import { tick, readConfig, emptyState, drain, shouldRelay, devReceiptPresent, exactDevGreen, devEvidenceReader } from './controller.mjs';
 import { verifyRepositoryIdentity } from './project-contracts.mjs';
+import { nonNativePanchaReader } from './pancha-observed-head.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
@@ -22,8 +23,10 @@ const remote=(path,opts)=>request(runnerToken,path,opts);
 const own=(path,opts)=>request(stateToken,path,opts);
 const wf=(repo,file)=>'/repos/'+repo+'/actions/workflows/'+encodeURIComponent(file);
 const runPath=(repo,id)=>'/repos/'+repo+'/actions/runs/'+id;
+const head=async(repo,branch)=>(await remote('/repos/'+repo+'/commits/'+encodeURIComponent(branch))).sha;
 const api={
-  head: async(repo,branch)=>(await remote('/repos/'+repo+'/commits/'+encodeURIComponent(branch))).sha,
+  head,
+  nonNativeDev: nonNativePanchaReader(remote,{head,report:event=>console.log(JSON.stringify(event))}),
   run: (repo,id)=>remote(runPath(repo,id)),
   green: async(repo,branch,sha)=>{
     try {

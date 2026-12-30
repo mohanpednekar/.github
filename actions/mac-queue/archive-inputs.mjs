@@ -22,7 +22,7 @@ const dirname = path => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 // excluded files. A truncated, omitted, altered or ambiguous entry cannot
 // become an apparently equivalent projection. expectedTreeSha must come from
 // the caller's independently verified exact source commit.
-function verifyCompleteTree(expectedTreeSha, response) {
+export function verifyCompleteTree(expectedTreeSha, response) {
   if (typeof expectedTreeSha !== 'string' || !SHA.test(expectedTreeSha) || response?.sha !== expectedTreeSha ||
       response.truncated !== false || !Array.isArray(response.tree))
     throw new Error('Unverified complete source tree');

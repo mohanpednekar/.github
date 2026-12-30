@@ -119,7 +119,37 @@ Screenshots are on demand for relevant visual changes, real regressions or relea
 assets/evidence, not routine per-Dev-build tours. Keep the manual screenshot tasks
 available and existing visual verification obligations intact.
 
-Archive skips for otherwise eligible source require a verified build-configuration provenance fingerprint as well as exact tracked source equivalence; until that evidence is implemented, eligible automatic Dev uploads still archive normally. The controller yields to queued manual dispatches before
+**PanchaTarka-only automatic Dev observation.** The reviewed queue pilot may
+decline a new automatic Dev archive when the *cumulative* exact main-source
+delta since the most recent verified successful actual signed Dev distribution
+is exclusively the narrow, explicitly reviewed non-native allowlist. It verifies
+the same repository ID and current alias, exact green Linux gates, the real
+completed archive and distribution, live receipt metadata and exact complete
+source trees. A first, missing, expired, failed, uncertain or mismatched baseline
+or an unfamiliar path retains normal archive admission. This observation never
+attests that the previous signed binary includes the new source or current
+provider configuration, and never changes shipped/validated history, creates
+a receipt, or changes manual requests, Nightly, weekly or active grants.
+
+**Operator force rule (required for the pilot):** whenever an authorized
+out-of-band Apple bundle identity, internal group, signing/capability, profile,
+credential/key, feature/configuration, dependency, SDK/toolchain or runner
+setting changes, or an explicit new Dev archive is requested, add or change
+PanchaTarka's `ios/dev-archive-epoch.txt` in a normal reviewed source PR to a
+unique nonsecret marker (such as UTC timestamp plus a generic reason). Do this
+before relying on the observation; never put credentials or private values in
+the marker. This path is intentionally not allowlisted, so the exact green
+commit requires a real Dev archive through the normal queue. An out-of-band
+setting change alone is not a source-head trigger, and a docs commit is not a
+substitute for this force request.
+
+The separate archive-equivalence proposal in
+[Archive Inputs](actions/mac-queue/ARCHIVE_INPUTS.md) stays advisory-only until
+verified configuration and source-equivalence attestations exist. The PanchaTarka
+observation is not that equivalence proof; all other products archive normally.
+Do not extend the pilot or add broad docs, workflow, Android or test exclusions
+without separate evidence and review. The controller yields to queued manual
+dispatches before
 admitting more automatic work. When idle it keeps checking for new commits until its
 budget ends. GitHub can delay scheduled runs by hours, so a run that ends without
 ambiguity dispatches the next controller run itself (queued by the concurrency group);
