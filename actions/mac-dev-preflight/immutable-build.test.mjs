@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 
 const workflow=await readFile(new URL('../../.github/workflows/ios-testflight.yml',import.meta.url),'utf8');
 const reviewed='c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56';
-const reviewedPreflight='9181459f7a64eedcdef1e5236ccee9e332a63e35';
+const reviewedPreflight='28c429df3bd368def86c594193d63f931a72eedf';
 function step(name){
   const tail=workflow.split('      - name: '+name+'\n')[1];
   assert.ok(tail,'actual workflow step exists: '+name);
