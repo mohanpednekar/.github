@@ -315,6 +315,16 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       // No automatic Dev grant until this exact latest main revision has
       // passed all its registered Linux CI/security checks.
       if (t.trigger==='change' && !await greenChange(p,sha,api)) continue;
+      // Narrow, optional observed-head scheduling filter. Never close the
+      // slot, synthesize a receipt, or alter active/manual/Nightly behavior.
+      // A missing or failed proof retains normal archive admission.
+      if (t.trigger==='change' && t.id==='dev' && projectContract(p.repository)?.repositoryId===1516889559 &&
+          typeof api.nonNativeDev==='function') {
+        let noNative=false;
+        try { noNative=await api.nonNativeDev({repository:p.repository,branch:p.branch,sha,
+          workflow:t.workflow,task:t.id,last})===true; } catch { /* normal archive */ }
+        if (noNative) continue;
+      }
       // Builds go first: nothing else on the Mac may hold back a TestFlight build (Mohan,
       // 2026-12-23: "No amount of parallel work should eternally hold back testflight").
       // Then manual requests, overdue checks and on-time checks.
