@@ -1,14 +1,5 @@
 {
-  "active": {
-    "repository": "mohanpednekar/panchatarka",
-    "workflow": "testflight.yml",
-    "queueId": "df9fd51d-03eb-4b14-8262-4ec28ab7a850",
-    "key": "mohanpednekar/panchatarka:dev",
-    "slot": "3aa50958c44b1b49f7be432a8e498f508bd0dc73",
-    "sha": "3aa50958c44b1b49f7be432a8e498f508bd0dc73",
-    "runAttempt": 1,
-    "runId": 52750128095
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "5aa7b98849233700435c82165e3281dd19af5982",
@@ -104,10 +95,10 @@
       "conclusion": "success"
     },
     "mohanpednekar/panchatarka:dev": {
-      "slot": "4146488d4b1ab8726d232b55a1048e14d7ffc4cb",
-      "sha": "4146488d4b1ab8726d232b55a1048e14d7ffc4cb",
-      "at": 1798632656363,
-      "runId": 52744090886,
+      "slot": "3aa50958c44b1b49f7be432a8e498f508bd0dc73",
+      "sha": "3aa50958c44b1b49f7be432a8e498f508bd0dc73",
+      "at": 1798634309507,
+      "runId": 52750128095,
       "conclusion": "failure"
     },
     "mohanpednekar/pentastellar:nightly": {
