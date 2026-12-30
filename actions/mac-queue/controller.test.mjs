@@ -719,5 +719,20 @@ test('configuration cannot register Puzzall alongside any predecessor of the sam
   for(const old of [owner+'/pentastellar',owner+'/sutark','Mohan-Pednekar-Studio/pentastellar']){
     assert.throws(()=>readConfig(JSON.stringify([entry(old),entry(next)]),owner),/Duplicate repository identity/);
   }
-  assert.throws(()=>readConfig(JSON.stringify([entry('Mohan-Pednekar-Studio/puzzall')]),owner),/Invalid registered/);
+  const studio='Mohan-Pednekar-Studio/puzzall';
+  assert.equal(readConfig(JSON.stringify([entry(studio),entry(owner+'/panchatarka')]),owner).length,2);
+  for(const old of [next,owner+'/pentastellar',owner+'/sutark','Mohan-Pednekar-Studio/pentastellar'])
+    assert.throws(()=>readConfig(JSON.stringify([entry(old),entry(studio)]),owner),/Duplicate repository identity/);
+  assert.throws(()=>readConfig(JSON.stringify([entry('Mohan-Pednekar-Studio/Puzzall')]),owner),/Invalid registered/);
+});
+
+test('Studio Puzzall exact Linux gates reject prior owner, wrong stable ID and wrong workflow',async()=>{
+  const repo='Mohan-Pednekar-Studio/puzzall',prior='mohanpednekar/puzzall',f=evidence(repo);
+  assert.equal(await f.check(),true);
+  const ci=f.runs.get(461589360)[0],codeql=f.runs.get(462143716)[0];
+  ci.repository.full_name=prior;assert.equal(await f.check(),false);
+  ci.repository.full_name=repo;ci.head_repository.full_name=prior;assert.equal(await f.check(),false);
+  ci.head_repository.full_name=repo;ci.repository.id=1516889559;assert.equal(await f.check(),false);
+  ci.repository.id=1504612837;codeql.workflow_id=1;assert.equal(await f.check(),false);
+  codeql.workflow_id=462143716;assert.equal(await f.check(),true);
 });

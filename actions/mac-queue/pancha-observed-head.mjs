@@ -6,6 +6,15 @@ import { devReceiptPresent } from './controller.mjs';
 const SHA=/^[a-f0-9]{40}$/;
 const PID=1516889559;
 const REPOS=new Set(['mohanpednekar/panchatarka','Mohan-Pednekar-Studio/panchatarka']);
+const STUDIO='Mohan-Pednekar-Studio/panchatarka';
+const STUDIO_TESTFLIGHT_ID=473535141; // verify stable ID after transfer before re-registration
+// GitHub may reflect the new owner in historical API metadata after transfer.
+// A real new-owner completion, not a relabelled predecessor artifact, is
+// required for the Studio Android-only skip. Historic personal entries stay usable.
+const canonicalBaseline=(repo,last)=>repo===STUDIO
+  ? last?.admittedRepository===repo
+  : last?.admittedRepository===undefined || last.admittedRepository===repo;
+
 const CALLER='.github/workflows/testflight.yml';
 const CALLER_BLOB='8435f41e59e0857ba468400b387c30e245cb19bf';
 const PROJECT='ios/project.yml';
@@ -38,12 +47,13 @@ const same=(a,b)=>a?.sha===b?.sha&&a?.mode===b?.mode;
 export function baselineReceipt({repo,last,metadata,run,jobs,artifacts,latest,now=Date.now()}) {
   try {
     if (!REPOS.has(repo)||!exact(metadata,repo)||metadata.private!==false||
-      !last||last.conclusion!=='success'||last.devReceipt!==true||
+      !last||!canonicalBaseline(repo,last)||last.conclusion!=='success'||last.devReceipt!==true||
       !SHA.test(last.sha||'')||last.slot!==last.sha||!positive(last.runId)||
       !run||run.id!==last.runId||!green(run)||!positive(run.run_attempt)||
       run.head_sha!==last.sha||run.head_branch!=='main'||run.event!=='workflow_dispatch'||
       run.path!==CALLER||!/^macq:[\w-]+$/.test(run.display_title||'')||
-      !exact(run.repository,repo)||!exact(run.head_repository,repo)||!positive(run.workflow_id)) return false;
+      !exact(run.repository,repo)||!exact(run.head_repository,repo)||!positive(run.workflow_id)||
+      (repo===STUDIO && run.workflow_id!==STUDIO_TESTFLIGHT_ID)) return false;
     // Require the most recent successful workflow run (not an older receipt).
     // A later successful but receiptless/recovery/other attempt makes this
     // conservative pilot archive normally rather than guessing.
@@ -130,7 +140,7 @@ export function nonNativePanchaReader(request,{head,now=Date.now,report=()=>{}}=
   return async({repository:repo,branch,sha:lastHead,last,workflow,task})=>{
     try{
       if(!REPOS.has(repo)||branch!=='main'||task!=='dev'||workflow!=='testflight.yml'||
-        !SHA.test(lastHead||'')||!last||last.conclusion!=='success'||last.devReceipt!==true||
+        !SHA.test(lastHead||'')||!last||!canonicalBaseline(repo,last)||last.conclusion!=='success'||last.devReceipt!==true||
         !positive(last.runId)||!SHA.test(last.sha||'')||last.sha===lastHead||last.slot!==last.sha) return false;
       const path=gitPath(repo,'/actions/runs/'+last.runId);
       const [metadata,run,jobs,artifacts,latest]=await Promise.all([
