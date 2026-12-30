@@ -1,14 +1,5 @@
 {
-  "active": {
-    "repository": "mohanpednekar/pentastellar",
-    "workflow": "swift-review.yml",
-    "queueId": "13db0669-bd2e-4d16-99ca-589f7efbe699",
-    "key": "mohanpednekar/pentastellar:swift",
-    "slot": "2974",
-    "sha": "fc84614c888188ccbe5049ec7e6b73b16e154046",
-    "runAttempt": 1,
-    "runId": 52692584635
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "5aa7b98849233700435c82165e3281dd19af5982",
@@ -129,5 +120,6 @@
   },
   "manual": [],
   "startedAt": 1798053121364,
-  "cooldowns": {}
+  "cooldowns": {},
+  "buildTurn": true
 }
