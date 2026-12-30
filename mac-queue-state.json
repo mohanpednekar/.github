@@ -173,7 +173,8 @@
       "at": 1798653799709,
       "runId": 52808572458,
       "conclusion": "failure",
-      "admittedRepository": "Mohan-Pednekar-Studio/panchatarka"
+      "admittedRepository": "Mohan-Pednekar-Studio/panchatarka",
+      "checked": true
     }
   },
   "manual": [],
