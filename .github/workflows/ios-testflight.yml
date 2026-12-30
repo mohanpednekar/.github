@@ -226,7 +226,7 @@ jobs:
       - name: Recheck automatic Dev grant before requesting the Mac
         id: latest
         if: inputs.final-dev-recheck && steps.plan.outputs.upload == 'true'
-        uses: mohanpednekar/.github/actions/mac-dev-preflight@9181459f7a64eedcdef1e5236ccee9e332a63e35
+        uses: mohanpednekar/.github/actions/mac-dev-preflight@28c429df3bd368def86c594193d63f931a72eedf
         with:
           queue-id: ${{ inputs.central-queue-id }}
           expected-sha: ${{ inputs.pinned-sha }}
