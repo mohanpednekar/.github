@@ -65,6 +65,35 @@ test('exact optional Linux workflow addition and verified known Android/docs del
   assert.ok(panchaSourceDelta(STUDIO,BASE,HEAD,before,after,comparison));
   assert.equal(panchaSourceDelta('mohanpednekar/tens',BASE,HEAD,before,after,comparison),null);
 });
+test('exact Android durable practice paths qualify, never unknown sibling, executable, or other product',()=>{
+  const durable={
+    'android/app/src/main/java/com/mohanpednekar/panchatarka/PracticeRecord.java':'5ad16e717d6e36bdc515d01433e75db2dd380937',
+    'android/app/src/main/java/com/mohanpednekar/panchatarka/PracticeRecovery.java':'44e92459f1716da11a6ffbd2da46612c3b40174e',
+    'android/app/src/main/java/com/mohanpednekar/panchatarka/PracticeStore.java':'d1dee93301dd04de6382b42e1ce34f2c67c9eb48',
+    'android/tools/PracticeRecordSmoke.java':'9df7882854ec9abf8c8a578fcda731cc74d091cb',
+  };
+  const evidence=patch=>{
+    const x=fixture(patch);
+    for(const filename of Object.keys(patch)) x.comparison.files.push({filename,status:'added'});
+    return x;
+  };
+  const x=evidence(durable);
+  assert.deepEqual(panchaSourceDelta(REPO,BASE,HEAD,x.before,x.after,x.comparison),
+    [OPTIONAL,'README.md',android,...Object.keys(durable)].sort());
+  assert.equal(panchaSourceDelta('mohanpednekar/tens',BASE,HEAD,x.before,x.after,x.comparison),null);
+  assert.equal(panchaSourceDelta('mohanpednekar/puzzall',BASE,HEAD,x.before,x.after,x.comparison),null);
+  for(const unknown of [
+    'android/app/src/main/java/com/mohanpednekar/panchatarka/PracticeRecordExtra.java',
+    'android/tools/PracticeRecoverySmoke.java','ios/PanchaTarka/LocalDaily.swift',
+  ]) {
+    const bad=evidence({...durable,[unknown]:'f'.repeat(40)});
+    assert.equal(panchaSourceDelta(REPO,BASE,HEAD,bad.before,bad.after,bad.comparison),null);
+  }
+  for(const filename of Object.keys(durable)) {
+    const bad=evidence({...durable,[filename]:{sha:durable[filename],mode:'100755'}});
+    assert.equal(panchaSourceDelta(REPO,BASE,HEAD,bad.before,bad.after,bad.comparison),null);
+  }
+});
 test('unknown paths, stale optional workflow hash, changed iOS caller/project, force marker, and native changes fail',()=>{
   for(const patch of [{[OPTIONAL]:'e'.repeat(40)},{[CALLER]:'f'.repeat(40)},{[PROJECT]:'9'.repeat(40)},
     {'ios/PanchaTarka/Game.swift':'a'.repeat(40)}, {'android/new.file':'a'.repeat(40)},

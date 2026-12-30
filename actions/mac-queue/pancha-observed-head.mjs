@@ -18,8 +18,13 @@ const NON_NATIVE=new Set([
   'android/app/build.gradle.kts','android/app/src/main/AndroidManifest.xml',
   'android/app/src/main/res/values/strings.xml',
   'android/app/src/main/java/com/mohanpednekar/panchatarka/MainActivity.java',
+  // Exact Android-only durable practice recipe/record/recovery paths.
+  // No wildcard: unfamiliar Android or iOS paths require another review.
+  'android/app/src/main/java/com/mohanpednekar/panchatarka/PracticeRecord.java',
+  'android/app/src/main/java/com/mohanpednekar/panchatarka/PracticeRecovery.java',
+  'android/app/src/main/java/com/mohanpednekar/panchatarka/PracticeStore.java',
   'android/app/src/main/java/com/mohanpednekar/panchatarka/SquarePracticeTransport.java',
-  'android/tools/NativeSquareSmoke.java','android/tools/host-fixtures.swift',
+  'android/tools/NativeSquareSmoke.java','android/tools/PracticeRecordSmoke.java','android/tools/host-fixtures.swift',
   'android/tools/host-practice-smoke.py','android/tools/host-smoke.sh',
   'android/tools/prepare-engine.sh','android/tools/stage-engine.py',
   'android/tools/check-consumer-apk.py',
