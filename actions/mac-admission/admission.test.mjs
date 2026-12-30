@@ -38,3 +38,16 @@ test('Studio caller reads only the personal authoritative state, with scoped pub
   assert.equal(calls.length,2);
   await assert.rejects(readQueueState('Mohan-Pednekar-Studio/tens','test-only',async()=>({ok:false,status:503})),/503/);
 });
+
+test('prospective Puzzall caller cannot acquire a predecessor lease or another registered identity',async()=>{
+  const previous='mohanpednekar/pentastellar',next='mohanpednekar/puzzall';
+  const oldIdentity={...identity,repository:previous};
+  const oldState={active:{...oldIdentity,runId:12}};
+  const newIdentity={...oldIdentity,repository:next};
+  assert.equal(admitted(oldState,oldIdentity),true);
+  assert.equal(admitted(oldState,newIdentity),false);
+  await assert.rejects(waitForAdmission({identity:newIdentity,read:async()=>oldState,attempts:1,sleep:async()=>{}}),/No matching/);
+  const newState={active:{...newIdentity,runId:12}};
+  assert.equal(admitted(newState,oldIdentity),false);
+  assert.equal(admitted(newState,newIdentity),true);
+});
