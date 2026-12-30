@@ -1,14 +1,5 @@
 {
-  "active": {
-    "repository": "Mohan-Pednekar-Studio/panchatarka",
-    "workflow": "testflight.yml",
-    "queueId": "dd057531-6b01-43a0-8dc4-5a868be7a5d0",
-    "key": "Mohan-Pednekar-Studio/panchatarka:dev",
-    "slot": "867b9528d80fa55f6c7a504e0835bca824d72fc9",
-    "sha": "867b9528d80fa55f6c7a504e0835bca824d72fc9",
-    "runAttempt": 1,
-    "runId": 52816214296
-  },
+  "active": null,
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "5aa7b98849233700435c82165e3281dd19af5982",
@@ -177,13 +168,13 @@
       "conclusion": "failure"
     },
     "Mohan-Pednekar-Studio/panchatarka:dev": {
-      "slot": "8a230891d6529177cfc28b0b44dd8ce566d000e5",
-      "sha": "8a230891d6529177cfc28b0b44dd8ce566d000e5",
-      "at": 1798653799709,
-      "runId": 52808572458,
-      "conclusion": "failure",
-      "admittedRepository": "Mohan-Pednekar-Studio/panchatarka",
-      "checked": true
+      "slot": "867b9528d80fa55f6c7a504e0835bca824d72fc9",
+      "sha": "867b9528d80fa55f6c7a504e0835bca824d72fc9",
+      "at": 1798657951812,
+      "runId": 52816214296,
+      "conclusion": "success",
+      "devReceipt": true,
+      "admittedRepository": "Mohan-Pednekar-Studio/panchatarka"
     },
     "Mohan-Pednekar-Studio/tens:swift": {
       "slot": "2974",
