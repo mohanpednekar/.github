@@ -6,9 +6,8 @@
     "key": "mohanpednekar/panchatarka:dev",
     "slot": "4146488d4b1ab8726d232b55a1048e14d7ffc4cb",
     "sha": "4146488d4b1ab8726d232b55a1048e14d7ffc4cb",
-    "runAttempt": 1,
-    "runId": 52744090886,
-    "retryAttempt": 2
+    "runAttempt": 2,
+    "runId": 52744090886
   },
   "completed": {
     "mohanpednekar/logiverse:dev": {
