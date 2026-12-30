@@ -1,5 +1,13 @@
 {
-  "active": null,
+  "active": {
+    "repository": "mohanpednekar/sutark",
+    "workflow": "native-validation.yml",
+    "queueId": "c6b3d015-0d1a-4971-a28c-4445a98340c0",
+    "key": "mohanpednekar/sutark:nightly",
+    "slot": "20817",
+    "sha": "ddc64855fff096200b4bed212bc0ca05128fa156",
+    "runAttempt": 1
+  },
   "completed": {
     "mohanpednekar/logiverse:dev": {
       "slot": "5aa7b98849233700435c82165e3281dd19af5982",
