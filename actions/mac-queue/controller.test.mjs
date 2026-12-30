@@ -697,3 +697,27 @@ test('renamed exact gate rejects old-owner redirect metadata and wrong stable re
   r.repository.full_name=repo;r.repository.id=1;assert.equal(await f.check(),false);
   r.repository.id=1504612837;r.head_repository.id=1;assert.equal(await f.check(),false);
 });
+
+test('prospective Puzzall proof rejects pre-rename metadata and wrong stable/workflow identity',async()=>{
+  const repo='mohanpednekar/puzzall',previous='mohanpednekar/pentastellar',f=evidence(repo);
+  const r=f.runs.get(f.gates[0].id)[0];
+  // The current pre-rename canonical repository cannot supply new-name proof.
+  r.repository.full_name=previous;r.head_repository.full_name=previous;
+  assert.equal(await f.check(),false);
+  r.repository.full_name=repo;r.head_repository.full_name=repo;
+  r.repository.id=1516889559;assert.equal(await f.check(),false);
+  r.repository.id=1504612837;r.head_repository.id=1;assert.equal(await f.check(),false);
+  r.head_repository.id=1504612837;r.workflow_id=999;assert.equal(await f.check(),false);
+  r.workflow_id=461589360;assert.equal(await f.check(),true,'Only matching verified canonical name and existing exact gates');
+  const codeql=f.runs.get(462143716)[0];
+  codeql.repository.full_name=previous;assert.equal(await f.check(),false);
+});
+test('configuration cannot register Puzzall alongside any predecessor of the same stable repository',()=>{
+  const tasks=config[0].tasks, owner='mohanpednekar', next=owner+'/puzzall';
+  const entry=repository=>({repository,tasks});
+  assert.equal(readConfig(JSON.stringify([entry(next),entry(owner+'/panchatarka')]),owner).length,2);
+  for(const old of [owner+'/pentastellar',owner+'/sutark','Mohan-Pednekar-Studio/pentastellar']){
+    assert.throws(()=>readConfig(JSON.stringify([entry(old),entry(next)]),owner),/Duplicate repository identity/);
+  }
+  assert.throws(()=>readConfig(JSON.stringify([entry('Mohan-Pednekar-Studio/puzzall')]),owner),/Invalid registered/);
+});

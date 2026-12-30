@@ -44,3 +44,27 @@ test('known callers use the same central state and stable identity',()=>{
   assert.throws(()=>queueStatePath(owner+'/unreviewed'),/Unregistered/);
   assert.throws(()=>queueStatePath('other/tens'),/Unregistered/);
 });
+
+test('Puzzall is only the prospective personal alias of the same independently reviewed repository',()=>{
+  const previous='mohanpednekar/pentastellar', next='mohanpednekar/puzzall';
+  const contract=projectContract(next);
+  assert.equal(contract,projectContract(previous));
+  assert.equal(contract.repositoryId,1504612837);
+  assert.deepEqual(contract.devGates.map(g=>g.id),[461589360,462143716]);
+  assert.equal(queueStatePath(next),queueStatePath(previous));
+  assert.deepEqual(deferralContract(next),deferralContract(previous));
+  assert.doesNotThrow(()=>verifyRepositoryIdentity(next,{id:1504612837,private:false,full_name:next}));
+  for(const metadata of [
+    {id:1504612837,private:false,full_name:previous},
+    {id:1504612837,private:false,full_name:'mohanpednekar/sutark'},
+    {id:1504612837,private:false,full_name:'Mohan-Pednekar-Studio/puzzall'},
+    {id:1516889559,private:false,full_name:next},
+    {id:1,private:false,full_name:next},
+    {id:1504612837,private:true,full_name:next},
+    null
+  ]) assert.throws(()=>verifyRepositoryIdentity(next,metadata),/Unverified/);
+  assert.equal(projectContract('Mohan-Pednekar-Studio/puzzall'),undefined);
+  assert.equal(projectContract('mohanpednekar/Puzzall'),undefined);
+  assert.throws(()=>queueStatePath('Mohan-Pednekar-Studio/puzzall'),/Unregistered/);
+  assert.throws(()=>verifyRepositoryIdentity(previous,{id:1504612837,private:false,full_name:next}),/Unverified/);
+});

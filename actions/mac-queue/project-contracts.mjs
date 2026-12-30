@@ -70,11 +70,15 @@ const personalContracts = {
     archiveExclusions: [...instructions],
   },
 };
-// These exact identities are dormant until an actual owner transfer has been
-// verified and the single controller's target list is changed. Workflow IDs
-// must still match GitHub after the transfer; redirects cannot supply proof.
+// Prospective exact identities are dormant until an actual rename or owner
+// transfer has been verified and the single controller's target list is
+// changed. Workflow IDs must still match GitHub; redirects cannot supply proof.
 const contracts = freeze({
   ...personalContracts,
+  // Exact prospective rename only. No second repository or grant: keep the
+  // predecessor contract until its receipts drain; verify the actual canonical
+  // owner/name, stable ID and workflow evidence before activating this alias.
+  'mohanpednekar/puzzall': personalContracts['mohanpednekar/pentastellar'],
   'Mohan-Pednekar-Studio/tens': personalContracts['mohanpednekar/tens'],
   'Mohan-Pednekar-Studio/pentastellar': personalContracts['mohanpednekar/pentastellar'],
   'Mohan-Pednekar-Studio/panchatarka': personalContracts['mohanpednekar/panchatarka'],
