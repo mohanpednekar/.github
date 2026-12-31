@@ -1,0 +1,87 @@
+name: Capture exact terminal Dev upload (evidence only)
+description: Collect a bounded immutable upload capture before Linux distribution, without authorizing lease release.
+inputs:
+  repository:
+    description: Exact reviewed caller repository
+    required: true
+  repository-id:
+    description: Numeric repository identity
+    required: true
+  workflow-id:
+    description: Numeric caller workflow identity
+    required: true
+  queue-id:
+    description: Immutable central grant UUID
+    required: true
+  source-sha:
+    description: Exact planned source SHA
+    required: true
+  admitted-attempt:
+    description: Exact admitted run attempt
+    required: true
+  upload-source-sha:
+    description: Source SHA emitted by successful transport
+    required: true
+  upload-result:
+    description: Terminal upload job result
+    required: true
+  uploaded:
+    description: Existing upload step decision
+    required: true
+  internal-only:
+    description: Only internal automatic Dev is eligible
+    required: true
+  version:
+    description: Immutable planned marketing version
+    required: true
+  build:
+    description: Build number emitted by archive job
+    required: true
+  bundle-id:
+    description: Configured bundle ID, not proof of Apple account
+    required: true
+  dev-group:
+    description: Configured internal group label, not resource proof
+    required: true
+  github-token:
+    description: Workflow token with actions read only
+    required: true
+outputs:
+  artifact-id:
+    description: Capture artifact ID only, never a lease release.
+    value: ${{ steps.publish.outputs.artifact-id }}
+  artifact-digest:
+    description: Capture artifact SHA-256 from upload-artifact.
+    value: ${{ steps.publish.outputs.artifact-digest }}
+runs:
+  using: composite
+  steps:
+    - name: Capture terminal archive and exact upload identity
+      id: capture
+      shell: bash
+      env:
+        CAPTURE_REPOSITORY: ${{ inputs.repository }}
+        CAPTURE_REPOSITORY_ID: ${{ inputs.repository-id }}
+        CAPTURE_WORKFLOW_ID: ${{ inputs.workflow-id }}
+        CAPTURE_QUEUE_ID: ${{ inputs.queue-id }}
+        CAPTURE_SOURCE_SHA: ${{ inputs.source-sha }}
+        CAPTURE_ADMITTED_ATTEMPT: ${{ inputs.admitted-attempt }}
+        CAPTURE_UPLOAD_SHA: ${{ inputs.upload-source-sha }}
+        CAPTURE_UPLOAD_RESULT: ${{ inputs.upload-result }}
+        CAPTURE_UPLOADED: ${{ inputs.uploaded }}
+        CAPTURE_INTERNAL_ONLY: ${{ inputs.internal-only }}
+        CAPTURE_VERSION: ${{ inputs.version }}
+        CAPTURE_BUILD: ${{ inputs.build }}
+        CAPTURE_BUNDLE: ${{ inputs.bundle-id }}
+        CAPTURE_GROUP: ${{ inputs.dev-group }}
+        CAPTURE_GH_TOKEN: ${{ inputs.github-token }}
+      run: node "$GITHUB_ACTION_PATH/capture.mjs"
+    - name: Publish immutable upload capture (not handoff)
+      id: publish
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: dev-upload-capture-v1
+        path: ${{ steps.capture.outputs.capture-path }}
+        retention-days: 7
+        if-no-files-found: error
+        overwrite: false
