@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 const workflow=await readFile(new URL('../../.github/workflows/ios-testflight.yml',import.meta.url),'utf8');
 const reviewed='c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56';
 const reviewedPreflight='9587ffd2899832e44c7748935378b3fcc6372eb5';
+const reviewedCapture='dd0cb6746bbc4fc92f76943cbd9189711b633cb7';
 function step(name){
   const tail=workflow.split('      - name: '+name+'\n')[1];
   assert.ok(tail,'actual workflow step exists: '+name);
@@ -31,8 +32,8 @@ function success(command,args,options={}){
 }
 test('reusable workflow freezes first-party code through proof, upload and distribution',()=>{
   const refs=[...workflow.matchAll(/^\s*uses: mohanpednekar\/\.github\/actions\/([^@]+)@([^\s]+)$/gm)];
-  assert.equal(refs.length,5);
-  assert.deepEqual(refs.map(r=>[r[1],r[2]]),[['mac-dev-preflight',reviewedPreflight],['wait-for-workflows',reviewed],['verify-ios-cloudkit',reviewed],['testflight-groups',reviewed],['testflight-groups',reviewed]]);
+  assert.equal(refs.length,6);
+  assert.deepEqual(refs.map(r=>[r[1],r[2]]),[['mac-dev-preflight',reviewedPreflight],['wait-for-workflows',reviewed],['verify-ios-cloudkit',reviewed],['dev-upload-capture',reviewedCapture],['testflight-groups',reviewed],['testflight-groups',reviewed]]);
   assert.match(workflow,/ref: \$\{\{ needs\.plan\.outputs\.sha \}\}/);
   assert.match(workflow,/source-sha: \$\{\{ steps\.transport\.outputs\.sha \}\}/);
   assert.match(workflow,/SOURCE_SHA: \$\{\{ needs\.upload\.outputs\.source-sha \}\}/);
@@ -76,4 +77,34 @@ test('ten real main ref advances leave a detached archive source and receipt unc
     const pending=execute('bash',['-c',step('Still the newest commit?')],{cwd:dir,env:{...env,CHECKS:'superseded'}});
     assert.notEqual(pending.status,0,'Pinned does not bypass a required exact check');
   } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+
+test('capture-only option is off by default and only exact automatic internal Dev reaches the optional recorder',()=>{
+  assert.match(workflow,/capture-upload-evidence:\n[^\n]+\n\s+type: boolean\n\s+default: false/);
+  const distribution=workflow.split('  distribute:\n')[1].split('  nightly:\n')[0];
+  const capture=distribution.split('      - name: Capture exact successful upload (not lease release)\n')[1].split('      - name: Add the build to the internal dev group\n')[0];
+  assert.ok(distribution.indexOf('Verify the uploaded source matches the immutable plan')<distribution.indexOf('Capture exact successful upload'));
+  assert.match(distribution,/if: needs\.upload\.result == 'success' && needs\.upload\.outputs\.uploaded == 'true'/);
+  assert.match(distribution,/permissions:\n\s+actions: read[^\n]*\n\s+steps:/);
+  assert.match(capture,/continue-on-error: true/);
+  assert.doesNotMatch(capture,/secrets\.|ASC_|lease-release|dev-receipt/);
+  assert.match(distribution,/command: distribute[\s\S]*Record confirmed internal Dev upload[\s\S]*name: dev-receipt/);
+  const compile=expr=>new Function('inputs','needs','github','steps','format',
+    'return ('+expr.replace(/\.([a-z][a-z-]*-[a-z-]+)/g,"['$1']")+')');
+  const ready=compile(workflow.match(/automatic-dev: \$\{\{ (.+) \}\}/)[1]);
+  for(const [ship,reason,expected] of [['true','ready',true],['true','manual',false],['false','superseded',false],['false','unverified',false],['','',false]]){
+    assert.equal(ready({},{},{},{latest:{outputs:{ship,reason}}}),expected);
+  }
+  const gate=compile(capture.match(/^        if: (.+)$/m)[1]);
+  const sha='a'.repeat(40),inputs={'capture-upload-evidence':true,'internal-only':true,'final-dev-recheck':true,'pinned-sha':sha,'central-queue-id':'grant','admitted-attempt':'2','capture-repository':'owner/app','capture-repository-id':'12','capture-workflow-id':'34'};
+  const needs={plan:{outputs:{'automatic-dev':'true',sha}}};
+  const github={event_name:'workflow_dispatch',ref:'refs/heads/main',run_attempt:2,repository:'owner/app',repository_id:'12'};
+  const check=(i=inputs,n=needs,g=github)=>gate(i,n,g,{},(pattern,v)=>String(v));
+  assert.equal(check(),true);
+  for(const [key,value] of Object.entries({'capture-upload-evidence':false,'internal-only':false,'final-dev-recheck':false,'pinned-sha':'b'.repeat(40),'central-queue-id':'','admitted-attempt':'1','capture-repository':'owner/other','capture-repository-id':'99','capture-workflow-id':''}))
+    assert.equal(check({...inputs,[key]:value}),false,key);
+  assert.equal(check(inputs,{plan:{outputs:{'automatic-dev':'false',sha}}}),false);
+  assert.equal(check(inputs,needs,{...github,event_name:'push'}),false);
+  assert.equal(check(inputs,needs,{...github,ref:'refs/heads/other'}),false);
 });
