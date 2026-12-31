@@ -44,6 +44,22 @@ on:
         description: Explicit protected merge activation; default is dry-run
         type: boolean
         default: false
+      compatibility-probe:
+        description: Explicit read-only compatibility probe; never evaluates or executes a merge
+        type: boolean
+        default: false
+      probe-pr:
+        description: Exact PR number for compatibility probe
+        type: string
+        default: ''
+      probe-head-sha:
+        description: Exact current full PR head SHA
+        type: string
+        default: ''
+      probe-ci-run-id:
+        description: Exact existing CI run ID on the PR head
+        type: string
+        default: ''
       app-client-id:
         description: Public client ID of the private organization-owned scoped GitHub App
         type: string
@@ -56,6 +72,8 @@ jobs:
     if: >-
       inputs.app-enabled && github.event_name == 'workflow_run' &&
       github.event.action == 'completed' &&
+      inputs.compatibility-probe == false && inputs.probe-pr == '' &&
+      inputs.probe-head-sha == '' && inputs.probe-ci-run-id == '' &&
       (github.repository == 'Mohan-Pednekar-Studio/tens' || github.repository == 'Mohan-Pednekar-Studio/puzzall') &&
       github.workflow_ref == format('{0}/.github/workflows/auto-merge.yml@refs/heads/main', github.repository) &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
@@ -267,3 +285,164 @@ jobs:
                   print(f'Auto-merge policy failed closed: {type(e).__name__}')
                   sys.exit(1)
           PYTHON
+
+  compatibility-probe:
+    if: >-
+      inputs.app-enabled && github.event_name == 'workflow_run' &&
+      github.event.action == 'completed' &&
+      inputs.compatibility-probe && inputs.execute == false &&
+      (github.repository == 'Mohan-Pednekar-Studio/tens' || github.repository == 'Mohan-Pednekar-Studio/puzzall') &&
+      github.workflow_ref == format('{0}/.github/workflows/auto-merge.yml@refs/heads/main', github.repository) &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.event.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    concurrency:
+      group: protected-auto-merge-${{ github.repository }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Require exact probe parameters before token mint
+        env:
+          APP_CLIENT_ID: ${{ inputs.app-client-id }}
+          PROBE_PR: ${{ inputs.probe-pr }}
+          PROBE_HEAD_SHA: ${{ inputs.probe-head-sha }}
+          PROBE_CI_RUN_ID: ${{ inputs.probe-ci-run-id }}
+          EXECUTE: ${{ inputs.execute }}
+        run: |
+          set -euo pipefail
+          test "$APP_CLIENT_ID" = 'Iv23liagrw8E2ndGncsX'
+          test "$EXECUTE" = false
+          [[ "$PROBE_PR" =~ ^[1-9][0-9]{0,9}$ ]]
+          [[ "$PROBE_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$PROBE_CI_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+      - name: Mint keyless read-only probe token
+        id: read-app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
+          permission-contents: read
+          permission-pull-requests: read
+          skip-token-revoke: false
+      - name: Read exact PR and CI compatibility evidence
+        env:
+          GH_TOKEN: ${{ steps.read-app.outputs.token }}
+          REPO: ${{ github.repository }}
+          PROBE_PR: ${{ inputs.probe-pr }}
+          PROBE_HEAD_SHA: ${{ inputs.probe-head-sha }}
+          PROBE_CI_RUN_ID: ${{ inputs.probe-ci-run-id }}
+          EXECUTE: ${{ inputs.execute }}
+        run: |
+          python3 - <<'READ_PROBE_PYTHON'
+          import html, json, os, re, subprocess, sys
+          from urllib.parse import urlencode
+
+          class Invalid(Exception): pass
+          def require(condition, message):
+              if not condition: raise Invalid(message)
+          def command(args, paginate=False):
+              require(bool(os.environ.get('GH_TOKEN')), 'missing probe token')
+              result=subprocess.run(['gh','api',*(['--paginate'] if paginate else []),*args],
+                                    capture_output=True,text=True,check=True)
+              rest=result.stdout.strip(); values=[]; decoder=json.JSONDecoder()
+              while rest:
+                  value,offset=decoder.raw_decode(rest)
+                  values.append(value);rest=rest[offset:].lstrip()
+              require(bool(values),'empty provider response')
+              if paginate:return values
+              require(len(values)==1,'ambiguous provider response')
+              return values[0]
+          def get(endpoint,paginate=False):
+              # The only REST method executable by this script is GET.
+              return command(['--method','GET',endpoint],paginate)
+          def rows(endpoint,getter):
+              pages=getter(endpoint,True)
+              require(pages and all(isinstance(page,list) for page in pages),'invalid list response')
+              return [item for page in pages for item in page]
+          def graph_nodes(repo,n,connection,fields):
+              owner,name=repo.split('/'); cursor=None; seen=set(); result=[]
+              # Fixed read-only GraphQL query, with only the two named PR connections.
+              require(connection in ('comments','reviewThreads'),'unsupported connection')
+              query='query($owner:String!,$name:String!,$pr:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){'+connection+'(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{'+fields+'}}}}}'
+              for _ in range(30):
+                  args=['graphql','-f','owner='+owner,'-f','name='+name,'-F','pr='+str(n),'-f','query='+query]
+                  if cursor:args+=['-f','cursor='+cursor]
+                  page=command(args)
+                  require(not page.get('errors'),'GraphQL read failed')
+                  obj=page['data']['repository']['pullRequest'][connection]
+                  require(isinstance(obj['nodes'],list),'invalid GraphQL nodes')
+                  result+=obj['nodes']
+                  info=obj['pageInfo']
+                  if not info['hasNextPage']:return result
+                  cursor=info['endCursor']
+                  require(cursor and cursor not in seen,'invalid GraphQL cursor')
+                  seen.add(cursor)
+              raise Invalid('GraphQL pagination did not complete')
+          def exact_pr(p,repo,n,sha):
+              return (p['number']==n and p['head']['sha']==sha and p['head']['repo']['full_name']==repo
+                      and p['base']['repo']['full_name']==repo and p['base']['ref']=='main')
+          def probe(repo,n_text,sha,run_text,execute,getter=get,nodes=graph_nodes):
+              require(execute=='false','probe cannot execute a merge')
+              require(repo in ('Mohan-Pednekar-Studio/tens','Mohan-Pednekar-Studio/puzzall'),'unapproved repository')
+              require(re.fullmatch(r'[1-9][0-9]{0,9}',n_text) and re.fullmatch(r'[1-9][0-9]{0,19}',run_text),'invalid exact PR or CI ID')
+              require(re.fullmatch(r'[a-f0-9]{40}',sha),'invalid full head SHA')
+              n=int(n_text);run_id=int(run_text);prefix='repos/'+repo
+              metadata=getter(prefix)
+              require(metadata['full_name']==repo and metadata['default_branch']=='main','repository identity differs')
+              pr=getter(f'{prefix}/pulls/{n}')
+              require(exact_pr(pr,repo,n,sha),'exact PR identity differs')
+              # Neither draft/agent branch/hold labels nor any other eligibility flag is promoted.
+              branch=pr['head']['ref']
+              files=rows(f'{prefix}/pulls/{n}/files?per_page=100',getter)
+              require(len(files)==pr['changed_files'] and len({f['filename'] for f in files})==len(files) and len(files)<3000,'file listing incomplete')
+              reviews=rows(f'{prefix}/pulls/{n}/reviews?per_page=100',getter)
+              workflow=getter(f'{prefix}/actions/workflows/ci.yml')
+              require(workflow['path']=='.github/workflows/ci.yml','CI identity differs')
+              run=getter(f'{prefix}/actions/runs/{run_id}')
+              require(run['id']==run_id and run['workflow_id']==workflow['id'] and run['path']==workflow['path']
+                      and run['event']=='pull_request' and run['head_sha']==sha and run['head_branch']==branch
+                      and run['repository']['full_name']==repo and run['head_repository']['full_name']==repo,'exact CI run identity differs')
+              pages=getter(f'{prefix}/actions/workflows/{workflow["id"]}/runs?'+urlencode({'head_sha':sha,'event':'pull_request','per_page':100}),True)
+              runs=[x for page in pages for x in page['workflow_runs']]
+              require(pages and all(p['total_count']==len(runs) for p in pages) and len({x['id'] for x in runs})==len(runs)
+                      and len(runs)<1000 and sum(x['id']==run_id for x in runs)==1,'exact CI run listing incomplete')
+              associated=run['pull_requests']
+              if associated:
+                  require(any(x['number']==n and x['head']['sha']==sha and x['base']['ref']=='main' for x in associated),'run association conflicts')
+                  association='run'
+              else:
+                  prs=rows(f'{prefix}/commits/{sha}/pulls?per_page=100',getter)
+                  require(sum(exact_pr(x,repo,n,sha) and x['head']['ref']==branch for x in prs)==1,'commit association ambiguous')
+                  association='commit'
+              comments=nodes(repo,n,'comments','author{__typename login} editor{__typename login} createdAt body')
+              threads=nodes(repo,n,'reviewThreads','isResolved comments(first:1){nodes{author{__typename login} editor{__typename login}}}')
+              bot_summaries=[]
+              for c in comments:
+                  if (c.get('author') or {}).get('__typename')=='Bot' and c['author'].get('login') in ('chatgpt-codex-connector','chatgpt-codex-connector[bot]') and c['body'].startswith('<!-- codex-pull-request-review-summary -->'):
+                      match=re.match(r'^<!-- codex-pull-request-review-summary -->\r?\n<!-- codex-review-state:v1 (\{[^\n]*\}) -->',html.unescape(c['body']))
+                      require(match is not None,'unreadable Codex summary schema')
+                      state=json.loads(match.group(1))['code_review']
+                      require(isinstance(state,dict) and 'commit_sha' in state and 'status' in state,'invalid Codex summary schema')
+                      bot_summaries.append(state)
+              require(bot_summaries,'no genuine Codex summary to prove GraphQL shape')
+              require(all(isinstance(t.get('isResolved'),bool) and isinstance(t['comments']['nodes'],list) for t in threads),'invalid thread schema')
+              require(exact_pr(getter(f'{prefix}/pulls/{n}'),repo,n,sha),'PR head changed during probe')
+              # Redacted evidence, no user-authored content or eligibility interpretation.
+              return {'result':'READ_COMPATIBILITY_ONLY_NO_MERGE_ELIGIBILITY_ASSESSMENT','repository':repo,'pr':n,'head_sha':sha,
+                      'ci_workflow_id':workflow['id'],'ci_run_id':run_id,'ci_association':association,
+                      'changed_file_count':len(files),'rest_review_count':len(reviews),'graphql_comment_count':len(comments),
+                      'graphql_thread_count':len(threads),'codex_summary_count':len(bot_summaries),
+                      'exact_head_summary_count':sum(x.get('commit_sha')==sha for x in bot_summaries)}
+          if __name__=='__main__':
+              try: print(json.dumps(probe(os.environ['REPO'],os.environ['PROBE_PR'],os.environ['PROBE_HEAD_SHA'],
+                                        os.environ['PROBE_CI_RUN_ID'],os.environ['EXECUTE']),sort_keys=True))
+              except (Invalid,ValueError,TypeError,KeyError,subprocess.CalledProcessError) as e:
+                  print('READ_COMPATIBILITY_FAILED: '+type(e).__name__)
+                  sys.exit(1)
+          READ_PROBE_PYTHON
