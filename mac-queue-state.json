@@ -7,7 +7,8 @@
     "slot": "b734c1da6c2b37eab9de24168791b760e658f1e9",
     "sha": "b734c1da6c2b37eab9de24168791b760e658f1e9",
     "runAttempt": 1,
-    "runId": 52899031945
+    "runId": 52899031945,
+    "retryAttempt": 2
   },
   "completed": {
     "mohanpednekar/logiverse:dev": {
