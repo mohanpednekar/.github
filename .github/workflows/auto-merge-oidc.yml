@@ -1,0 +1,269 @@
+# Dormant opt-in keyless companion to the existing shared auto-merge policy.
+# This file has no callers and does not change the existing workflow.
+# The calling workflow must run only on workflow_run on a protected default
+# branch and pass id-token:write; its low-privilege PR signal workflow (no
+# credentials) handles synchronize/labeled/converted_to_draft/ready_for_review/
+# unlabeled events. Never mint in a pull_request or pull_request_target event.
+# Before opt-in, verify the private organization App installation and exact
+# caller repo/path/default branch/workflow_run federation policy, including
+# the immutable reusable job_workflow_ref. No private key or PAT fallback.
+# Never arm persistent auto-merge. Direct exact-head merge only after current checks;
+# GitHub branch protections remain decisive. Existing armed PRs must be audited separately.
+name: auto-merge (keyless default-branch only)
+
+on:
+  workflow_call:
+    inputs:
+      authors:
+        description: Comma-separated GitHub logins whose PRs get auto-merge; empty means the repo owner only
+        type: string
+        default: ''
+      merge-method:
+        description: merge, squash or rebase
+        type: string
+        default: squash
+      hold-label:
+        description: Comma-separated labels; a PR with any of them never gets auto-merge
+        type: string
+        default: hold
+      exclude-branches:
+        description: Comma-separated head-branch patterns (shell globs) that never get auto-merge
+        type: string
+        default: ''
+      exclude-paths:
+        description: >-
+          Comma-separated file patterns (shell globs, where * also matches /); a PR changing any
+          matching file never gets auto-merge, for example .github/workflows/*
+        type: string
+        default: ''
+      app-enabled:
+        description: Explicit owner-reviewed migration enable; no token minted otherwise
+        type: boolean
+        default: false
+      execute:
+        description: Explicit protected merge activation; default is dry-run
+        type: boolean
+        default: false
+      app-client-id:
+        description: Public client ID of the private organization-owned scoped GitHub App
+        type: string
+        default: ''
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    if: >-
+      inputs.app-enabled && github.event_name == 'workflow_run' &&
+      github.event.action == 'completed' &&
+      (github.repository == 'Mohan-Pednekar-Studio/tens' || github.repository == 'Mohan-Pednekar-Studio/puzzall') &&
+      github.workflow_ref == format('{0}/.github/workflows/auto-merge.yml@refs/heads/main', github.repository) &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.event.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    concurrency:
+      group: protected-auto-merge-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Require exact configured private App
+        env:
+          APP_CLIENT_ID: ${{ inputs.app-client-id }}
+        run: test -n "$APP_CLIENT_ID"
+      - name: Mint keyless scoped merge App token
+        id: merge-app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
+          permission-contents: write
+          permission-pull-requests: write
+          skip-token-revoke: false
+      - name: Evaluate exact protected merge
+        env:
+          GH_TOKEN: ${{ steps.merge-app.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN: ${{ toJSON(github.event.workflow_run) }}
+          AUTHORS: ${{ inputs.authors }}
+          METHOD: ${{ inputs.merge-method }}
+          HOLD: ${{ inputs.hold-label }}
+          EXCLUDE_BRANCHES: ${{ inputs.exclude-branches }}
+          EXCLUDE_PATHS: ${{ inputs.exclude-paths }}
+          EXECUTE: ${{ inputs.execute }}
+        run: |
+          python3 - <<'PYTHON'
+          import fnmatch, html, json, os, re, subprocess, sys
+          from urllib.parse import urlencode
+
+          class Hold(Exception): pass
+          def require(condition, reason):
+              if not condition: raise Hold(reason)
+          def api(endpoint, *args, paginate=False):
+              result = subprocess.run(['gh','api',*(['--paginate'] if paginate else []),endpoint,*args], capture_output=True, text=True, check=True)
+              decoder = json.JSONDecoder()
+              data = result.stdout.strip()
+              pages = []
+              while data:
+                  page,end = decoder.raw_decode(data)
+                  pages.append(page); data=data[end:].lstrip()
+              if paginate: return pages
+              require(len(pages)==1, 'unexpected API result')
+              return pages[0]
+          def list_paginated(endpoint):
+              pages=api(endpoint,paginate=True)
+              require(pages and all(isinstance(p,list) for p in pages), 'unexpected list page')
+              return [item for page in pages for item in page]
+          def split(key): return [value.strip() for value in os.environ[key].split(',') if value.strip()]
+          def bot(actor): return actor and actor.get('__typename')=='Bot' and actor.get('login') in ('chatgpt-codex-connector','chatgpt-codex-connector[bot]')
+          def verify_review(comments, threads, sha):
+              summaries=[x for x in comments if bot(x.get('author')) and x.get('body','').startswith('<!-- codex-pull-request-review-summary -->')]
+              require(summaries, 'no Codex summary')
+              summary=max(summaries,key=lambda x:x['createdAt'])
+              require(not summary.get('editor') or bot(summary['editor']), 'summary edited by someone other than Codex')
+              match=re.match(r'^<!-- codex-pull-request-review-summary -->\r?\n<!-- codex-review-state:v1 (\{[^\n]*\}) -->',html.unescape(summary['body']))
+              require(match is not None, 'unreadable Codex review state')
+              state=json.loads(match.group(1))['code_review']
+              require(state.get('commit_sha')==sha, 'Codex summary not on exact full head SHA')
+              require(state.get('status')=='completed' and state.get('has_unresolved_findings') is False, 'Codex pending, failed, or unresolved')
+              for thread in threads:
+                  cs=thread['comments']['nodes']
+                  require(len(cs)==1 and cs[0].get('author') is not None, 'ambiguous review thread')
+                  comment=cs[0]
+                  if bot(comment['author']):
+                      require(not comment.get('editor') or bot(comment['editor']), 'Codex thread edited by someone else')
+                  require(thread.get('isResolved') is True, 'unresolved review thread')
+          def nodes(repo,n,connection,fields):
+              owner,name=repo.split('/')
+              cursor=None; result=[]; seen=set()
+              query='query($owner:String!,$name:String!,$pr:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){'+connection+'(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{'+fields+'}}}}}'
+              for _ in range(30):
+                  args=['-f','owner='+owner,'-f','name='+name,'-F','pr='+str(n),'-f','query='+query]
+                  if cursor: args+=['-f','cursor='+cursor]
+                  page=api('graphql',*args)
+                  require(not page.get('errors'), 'review GraphQL error')
+                  connection_data=page['data']['repository']['pullRequest'][connection]
+                  result+=connection_data['nodes']
+                  info=connection_data['pageInfo']
+                  if not info['hasNextPage']: return result
+                  cursor=info['endCursor']
+                  require(cursor and cursor not in seen,'invalid review pagination cursor')
+                  seen.add(cursor)
+              raise Hold('review pagination limit exceeded')
+          MANDATORY_PATHS=['.github/**','.claude/**','.codex/**','.agents/**','AGENTS.md','CLAUDE.md','CODEOWNERS','docs/CODEOWNERS','scripts/**','tools/**','ci/**']
+          MANDATORY_BRANCHES=['codex/*','dot/*','claude/*','cursor/*','devin/*','dependabot/*','renovate/*','revert-deploy/*','release/*','chore/graphify-upgrade-*','copilot/*']
+          def verify_pr(pr,repo,default,authors,holds,branch_globs,sha=None):
+              require(pr['state']=='open' and pr.get('draft') is False,'not an open ready PR')
+              require(pr['user']['login'].lower() in authors,'author is not explicitly authorized')
+              require(pr['base']['repo']['full_name']==repo and pr['base']['ref']==default,'non-default or foreign base')
+              require(pr['head']['repo'] and pr['head']['repo']['full_name']==repo,'fork or missing head repo')
+              require(pr.get('auto_merge') is None,'pre-existing persistent auto-merge; manual intervention required')
+              require(re.fullmatch(r'[a-f0-9]{40}',pr['head']['sha']), 'invalid head SHA')
+              if sha is not None: require(pr['head']['sha']==sha,'head changed during evaluation')
+              require(not any(fnmatch.fnmatchcase(pr['head']['ref'].lower(),g.lower()) for g in MANDATORY_BRANCHES+branch_globs),'agent or excluded branch')
+              require(not set(x['name'].lower() for x in pr['labels']) & set(holds),'hold label')
+              require(pr.get('mergeable') is True and pr.get('mergeable_state') in ('clean','has_hooks'),'mergeability not clean')
+          def verify_files(pr,files,patterns):
+              require(len(files)==pr['changed_files'] and len({x['filename'] for x in files})==len(files) and len(files)<3000,'incomplete/ambiguous changed file list')
+              for x in files:
+                  for path in [x['filename'],x.get('previous_filename')]:
+                      if path: require(not any(fnmatch.fnmatchcase(path,p) for p in MANDATORY_PATHS+patterns),'workflow-control or excluded path')
+          def associated_prs(repo,sha):
+              return list_paginated(f'repos/{repo}/commits/{sha}/pulls?per_page=100')
+          def exact_association(p,pr,repo):
+              return (p['number']==pr['number'] and p['head']['sha']==pr['head']['sha']
+                      and p['head']['ref']==pr['head']['ref'] and p['head']['repo']['full_name']==repo
+                      and p['base']['ref']==pr['base']['ref'] and p['base']['repo']['full_name']==repo)
+          def verify_runs(pages,workflow,pr,repo,associations=None):
+              runs=[r for p in pages for r in p['workflow_runs']]
+              require(pages and all(p['total_count']==len(runs) for p in pages) and len({r['id'] for r in runs})==len(runs) and len(runs)<1000,'incomplete workflow list')
+              sha=pr['head']['sha']; n=pr['number']
+              candidates=[r for r in runs if r['head_sha']==sha and r['event']=='pull_request' and r['workflow_id']==workflow['id'] and r['path']==workflow['path'] and r['head_repository']['full_name']==repo and r['repository']['full_name']==repo]
+              require(candidates,'no exact CI run')
+              latest=max(candidates,key=lambda r:(r['created_at'],r['id'],r['run_attempt']))
+              require(latest['status']=='completed' and latest['conclusion']=='success','latest exact CI run not green')
+              require(latest.get('head_branch')==pr['head']['ref'],'CI run branch differs from current PR')
+              direct=latest['pull_requests']
+              if direct:
+                  require(any(p['number']==n and p['head']['sha']==sha and p['base']['ref']==pr['base']['ref'] for p in direct),'CI run conflicts with current PR')
+              else:
+                  # GitHub can return an empty association, including for an observed successful
+                  # same-repository PR workflow. Independently require exact commit/PR association.
+                  matches=[p for p in (associations or []) if exact_association(p,pr,repo)]
+                  require(len(matches)==1,'CI run lacks corroborating exact commit PR association')
+          def get_pr(repo,n): return api(f'repos/{repo}/pulls/{n}')
+          def verify_review_decisions(reviews):
+              latest={}
+              for entry in sorted(reviews,key=lambda r:r['id']):
+                  state=entry['state']; login=entry['user']['login']
+                  if state in ('APPROVED','CHANGES_REQUESTED','DISMISSED'): latest[login]=state
+                  elif state not in ('COMMENTED','PENDING'): raise Hold('unknown review decision')
+              require('CHANGES_REQUESTED' not in latest.values(),'an outstanding review requests changes')
+          def main():
+              require(bool(os.environ.get('GH_TOKEN')),'missing scoped App token')
+              repo=os.environ['REPO']; default=os.environ['DEFAULT_BRANCH']
+              require(repo in ('Mohan-Pednekar-Studio/tens','Mohan-Pednekar-Studio/puzzall'),'unapproved repository')
+              require(default=='main' and api('repos/'+repo)['default_branch']==default,'default branch changed')
+              authors=set(x.lower() for x in split('AUTHORS')); require(authors=={'mohanpednekar'},'unapproved author list')
+              holds=set(x.lower() for x in split('HOLD')) | {'hold','do-not-merge','wip'}
+              method=os.environ['METHOD']; require(method==('merge' if repo.endswith('/tens') else 'squash'),'unapproved merge method')
+              branch_globs=split('EXCLUDE_BRANCHES'); patterns=split('EXCLUDE_PATHS')
+              trigger=json.loads(os.environ['RUN'])
+              wfpaths={'CI':'.github/workflows/ci.yml','PR ready':'.github/workflows/pr-ready.yml','Cross review':'.github/workflows/cross-review.yml'}
+              require(trigger['name'] in wfpaths and trigger['path']==wfpaths[trigger['name']],'unexpected trigger workflow')
+              source=api(f'repos/{repo}/actions/workflows/{trigger["path"].split("/")[-1]}')
+              require(source['id']==trigger['workflow_id'] and source['path']==trigger['path'],'unexpected trigger ID')
+              if trigger['name']=='Cross review':
+                  require(trigger['event'] in ('pull_request_target','issue_comment'),'unexpected review trigger event')
+                  prs=list_paginated(f'repos/{repo}/pulls?state=open&base={default}&per_page=100')
+                  require(len(prs)<=100 and len({p['number'] for p in prs})==len(prs),'ambiguous/oversized PR scan')
+                  numbers=[p['number'] for p in prs]
+              else:
+                  require(trigger['event']=='pull_request','unexpected PR trigger event')
+                  if trigger['pull_requests']:
+                      numbers=[p['number'] for p in trigger['pull_requests'] if p['head']['sha']==trigger['head_sha'] and p['base']['ref']==default]
+                  else:
+                      numbers=[p['number'] for p in associated_prs(repo,trigger['head_sha'])
+                               if p['head']['sha']==trigger['head_sha'] and p['head']['ref']==trigger['head_branch']
+                               and p['head']['repo']['full_name']==repo and p['base']['ref']==default and p['base']['repo']['full_name']==repo]
+              workflow=api(f'repos/{repo}/actions/workflows/ci.yml')
+              require(workflow['path']==wfpaths['CI'] and workflow['state']=='active','CI identity changed')
+              for n in sorted(set(numbers)):
+                  try:
+                      pr=get_pr(repo,n); sha=pr['head']['sha']
+                      verify_pr(pr,repo,default,authors,holds,branch_globs, trigger['head_sha'] if trigger['name']!='Cross review' else None)
+                      files=list_paginated(f'repos/{repo}/pulls/{n}/files?per_page=100')
+                      verify_files(pr,files,patterns)
+                      endpoint=f'repos/{repo}/actions/workflows/{workflow["id"]}/runs?'+urlencode({'head_sha':sha,'event':'pull_request','per_page':100})
+                      verify_runs(api(endpoint,paginate=True),workflow,pr,repo,associated_prs(repo,sha))
+                      def review():
+                          verify_review_decisions(list_paginated(f'repos/{repo}/pulls/{n}/reviews?per_page=100'))
+                          verify_review(nodes(repo,n,'comments','author{__typename login} editor{__typename login} createdAt body'),nodes(repo,n,'reviewThreads','isResolved comments(first:1){nodes{author{__typename login} editor{__typename login}}}'),sha)
+                      review()
+                      current=get_pr(repo,n)
+                      verify_pr(current,repo,default,authors,holds,branch_globs,sha)
+                      require(pr['base']['sha']==current['base']['sha'] and pr['changed_files']==current['changed_files'],'base or file set changed')
+                      review()
+                      verify_runs(api(endpoint,paginate=True),workflow,current,repo,associated_prs(repo,sha))
+                      final=get_pr(repo,n)
+                      verify_pr(final,repo,default,authors,holds,branch_globs,sha)
+                      require(final['base']['sha']==pr['base']['sha'] and final['changed_files']==pr['changed_files'],'base or file set changed')
+                      # No persistent arm. Protected rules apply; exact-head compare-and-swap at merge endpoint.
+                      if os.environ['EXECUTE']!='true':
+                          print(f'PR #{n}: eligible in dry-run at {sha[:12]}'); continue
+                      result=api(f'repos/{repo}/pulls/{n}/merge','--method','PUT','-f','sha='+sha,'-f','merge_method='+method)
+                      require(result.get('merged') is True,'GitHub declined protected merge')
+                      print(f'PR #{n}: protected merge at {sha[:12]}')
+                  except Hold as e:
+                      print(f'PR #{n}: deferred: {e}')
+          if __name__=='__main__':
+              try: main()
+              except (Hold,ValueError,KeyError,TypeError,subprocess.CalledProcessError) as e:
+                  print(f'Auto-merge policy failed closed: {type(e).__name__}')
+                  sys.exit(1)
+          PYTHON
