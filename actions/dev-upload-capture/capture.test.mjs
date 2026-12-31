@@ -76,3 +76,13 @@ test('read-only GitHub route constrained; redirect/error/oversize fail closed',a
  await assert.rejects(githubReader('test-token',async()=>new Response('no',{status:403}))(path));
  await assert.rejects(githubReader('test-token',async()=>new Response('x'.repeat(524289),{headers:{'content-type':'application/json'}}))(path));
 });
+
+test('standard Xcode 27 archive evidence is recognized without expanding to other Xcode labels',async()=>{
+ const actual=structuredClone(jobs);actual.jobs[1].labels=['xcode-27'];
+ const body=JSON.parse(await collectCapture(env,get(run,actual)));
+ assert.equal(body.archiveJobId,101);assert.equal(body.accountScopeVerified,false);assert.equal(body.leaseReleaseEligible,false);
+ for(const labels of [['xcode-27-xlarge'],['xcode-28'],['xcode-27','ubuntu-latest'],['Xcode-27'],[]]){
+   const invalid=structuredClone(actual);invalid.jobs[1].labels=labels;await assert.rejects(collectCapture(env,get(run,invalid)));
+ }
+ const distribution=structuredClone(actual);distribution.jobs[2].labels=['xcode-27'];await assert.rejects(collectCapture(env,get(run,distribution)));
+});

@@ -40,7 +40,9 @@ function exactRun(run,x) {
     run.head_repository?.id===x.repositoryId&&run.head_repository?.full_name===x.repository;
 }
 const isLinux=j=>Array.isArray(j.labels)&&j.labels.length>0&&j.labels.every(v=>/^ubuntu(?:-|$)/.test(v));
-const isMac=j=>Array.isArray(j.labels)&&j.labels.length>0&&j.labels.every(v=>/^macos(?:-|$)/.test(v));
+// The standard Xcode 27 label is a Mac even though it does not start with macos.
+// Do not expand the xcode label family to larger/custom runners.
+const isMac=j=>Array.isArray(j.labels)&&j.labels.length>0&&j.labels.every(v=>v==='xcode-27'||/^macos(?:-|$)/.test(v));
 const done=j=>j?.status==='completed';
 function proofOfJobs(data,x) {
   assert(Array.isArray(data?.jobs)&&data.total_count===data.jobs.length&&data.jobs.length<=100&&
