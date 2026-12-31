@@ -112,6 +112,22 @@ on:
         description: Central queue ID required by final-dev-recheck
         type: string
         default: ''
+      capture-upload-evidence:
+        description: Optional capture-only pilot before Linux distribution; never changes admission
+        type: boolean
+        default: false
+      capture-repository:
+        description: Exact reviewed caller repository name
+        type: string
+        default: ''
+      capture-repository-id:
+        description: Exact reviewed caller repository numeric ID
+        type: string
+        default: ''
+      capture-workflow-id:
+        description: Exact reviewed caller workflow numeric ID
+        type: string
+        default: ''
       runner:
         description: macOS runner label for the archive
         type: string
@@ -174,6 +190,7 @@ jobs:
       deferred: ${{ inputs.final-dev-recheck && steps.latest.outputs.ship == 'false' }}
       sha: ${{ steps.plan.outputs.sha }}
       version: ${{ steps.plan.outputs.version }}
+      automatic-dev: ${{ steps.latest.outputs.ship == 'true' && steps.latest.outputs.reason == 'ready' }}
     steps:
       - name: Pick the commit to ship
         id: plan
@@ -500,7 +517,8 @@ jobs:
     runs-on: ubuntu-latest
     # The action gives up at wait-minutes; this is only a backstop.
     timeout-minutes: 120
-    permissions: {}
+    permissions:
+      actions: read # Optional capture GETs only; callers already grant read for the upload/plan jobs.
     steps:
       - name: Verify the uploaded source matches the immutable plan
         env:
@@ -510,6 +528,31 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$SOURCE_SHA" = "$PLANNED_SHA"
+      # Capture only an admitted automatic internal Dev, after the exact archive
+      # source check. Manual internal grants have preflight reason manual, not ready.
+      # Failure must not block ordinary Apple group delivery or legacy receipt.
+      - name: Capture exact successful upload (not lease release)
+        id: upload-capture
+        if: inputs.capture-upload-evidence && inputs.internal-only && inputs.final-dev-recheck && needs.plan.outputs.automatic-dev == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pinned-sha != '' && inputs.pinned-sha == needs.plan.outputs.sha && inputs.central-queue-id != '' && inputs.admitted-attempt == format('{0}', github.run_attempt) && inputs.capture-repository == github.repository && inputs.capture-repository-id == github.repository_id && inputs.capture-workflow-id != ''
+        continue-on-error: true
+        uses: mohanpednekar/.github/actions/dev-upload-capture@dd0cb6746bbc4fc92f76943cbd9189711b633cb7
+        with:
+          repository: ${{ inputs.capture-repository }}
+          repository-id: ${{ inputs.capture-repository-id }}
+          workflow-id: ${{ inputs.capture-workflow-id }}
+          queue-id: ${{ inputs.central-queue-id }}
+          source-sha: ${{ needs.plan.outputs.sha }}
+          admitted-attempt: ${{ inputs.admitted-attempt }}
+          upload-source-sha: ${{ needs.upload.outputs.source-sha }}
+          upload-result: ${{ needs.upload.result }}
+          uploaded: ${{ needs.upload.outputs.uploaded }}
+          internal-only: ${{ inputs.internal-only }}
+          version: ${{ needs.plan.outputs.version }}
+          build: ${{ needs.upload.outputs.build }}
+          bundle-id: ${{ inputs.bundle-id }}
+          dev-group: ${{ inputs.dev-group }}
+          github-token: ${{ github.token }}
+
       - name: Add the build to the internal dev group
         uses: mohanpednekar/.github/actions/testflight-groups@c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56
         env:
