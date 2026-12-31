@@ -84,7 +84,7 @@ caller contract, never from the uploaded receipt or a caller boolean.
    numeric repository/head_repository IDs and attempt/run metadata. Adjust
    the bounded parser only against verified provider evidence, not guesses.
    Verify normal final group receipt and existing legacy receipt. No active
-   authority cutover based on synthetic tests. Keep TENS and all
+   authority cutover based on synthetic tests. Keep unrelated game flows and all
    Nightly/Public/RC/manual graphs unaffected.
 5. Separately review controller state schema/reader plus capture-only mode.
    Evidence reader needs complete paginated run lists and exact attempt jobs,
