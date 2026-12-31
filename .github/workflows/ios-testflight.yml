@@ -129,13 +129,13 @@ on:
         type: string
         default: ''
       runner:
-        description: macOS runner label for the archive
+        description: Approved Xcode 27 runner label for the archive
         type: string
-        default: macos-latest
+        default: xcode-27
       min-sdk:
-        description: Lowest iOS SDK major version App Store Connect accepts
+        description: Required iOS SDK major for the Xcode 27 archive
         type: string
-        default: '26'
+        default: '27'
       internal-only:
         description: Upload as internal testing only
         type: boolean
@@ -192,6 +192,16 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       automatic-dev: ${{ steps.latest.outputs.ship == 'true' && steps.latest.outputs.reason == 'ready' }}
     steps:
+      - name: Require Xcode 27 archive policy before requesting a Mac
+        env:
+          RUNNER_LABEL: ${{ inputs.runner }}
+          MIN_SDK: ${{ inputs.min-sdk }}
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_LABEL" != xcode-27 || "$MIN_SDK" != 27 ]]; then
+            echo "::error::Archive policy requires xcode-27 and iOS SDK major 27."
+            exit 1
+          fi
       - name: Pick the commit to ship
         id: plan
         env:
@@ -325,9 +335,19 @@ jobs:
         env:
           MIN_SDK: ${{ inputs.min-sdk }}
         run: |
-          xcodebuild -version
-          sdk_major="$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)"
-          test "$sdk_major" -ge "$MIN_SDK"
+          set -euo pipefail
+          version="$(xcodebuild -version)"
+          first_line="${version%%$'\n'*}"
+          if [[ ! "$first_line" =~ ^Xcode[[:space:]]27(\.[0-9]+)*$ ]]; then
+            echo "::error::Xcode major 27 is required for the archive."
+            exit 1
+          fi
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          if [[ "$MIN_SDK" != 27 || ! "$sdk_version" =~ ^27(\.[0-9]+)*$ ]]; then
+            echo "::error::iOS SDK major 27 is required for the archive."
+            exit 1
+          fi
+          echo "Verified Xcode 27 archive toolchain."
 
       - name: Archive
         env:
