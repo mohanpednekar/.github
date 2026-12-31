@@ -24,3 +24,15 @@ test('direct exact-head merge, never persistent auto arm or admin override',()=>
   const tests=spawnSync('python3',[new URL('./test_oidc_policy.py',import.meta.url).pathname],{encoding:'utf8'});
   assert.equal(tests.status,0,tests.stdout+tests.stderr);
 });
+test('compatibility probe never reaches merge job and mints only narrowed read token',()=>{
+  const [regular,probe]=source.split('\n  compatibility-probe:\n');
+  assert.ok(probe);
+  assert.match(regular,/inputs\.compatibility-probe == false && inputs\.probe-pr == '' &&\n\s+inputs\.probe-head-sha == '' && inputs\.probe-ci-run-id == ''/);
+  assert.match(probe,/inputs\.compatibility-probe && inputs\.execute == false/);
+  assert.match(probe,/permission-actions: read\n\s+permission-contents: read\n\s+permission-pull-requests: read\n\s+skip-token-revoke: false/);
+  assert.match(probe,/test "\$EXECUTE" = false/);
+  assert.match(probe,/'--method','GET',endpoint/);
+  assert.doesNotMatch(probe,/permission-\S+: write|\/merge['"]|'PUT'|'PATCH'|'DELETE'|mutation\(|actions\/checkout/);
+  const tests=spawnSync('python3',[new URL('./test_read_probe.py',import.meta.url).pathname],{encoding:'utf8'});
+  assert.equal(tests.status,0,tests.stdout+tests.stderr);
+});
