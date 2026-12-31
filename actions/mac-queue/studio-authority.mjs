@@ -41,3 +41,21 @@ export function verifyFrozenPredecessor(data, expectedSha) {
   if (state.active !== null) throw new Error('Frozen predecessor still has an active grant');
   return state;
 }
+
+// Read the live predecessor ref, never an immutable historical blob alone.
+// Prefer the controller's existing workflow token for public metadata.
+// A repository-scoped token may be denied cross-repository access; only an
+// explicit auth/access/rate-limit HTTP status gets one anonymous GET.
+// Verification is outside the fallback catch: wrong or malformed state
+// must fail closed and must never be replaced with another response.
+export async function readFrozenPredecessor({own,anonymous},expectedSha) {
+  const options={redirect:'error',cache:'no-store'};
+  let data;
+  try {
+    data=await own(PREDECESSOR_PATH,options);
+  } catch(error) {
+    if(![401,403,404,429].includes(error?.status)) throw error;
+    data=await anonymous(PREDECESSOR_PATH,options);
+  }
+  return verifyFrozenPredecessor(data,expectedSha);
+}

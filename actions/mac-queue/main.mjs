@@ -1,6 +1,6 @@
 import { tick, drain, shouldRelay, devReceiptPresent, exactDevGreen, devEvidenceReader } from './controller.mjs';
 import { verifyRepositoryIdentity } from './project-contracts.mjs';
-import { assertControllerIdentity, readControlConfig, parseMigratedState, verifyFrozenPredecessor, PREDECESSOR_PATH } from './studio-authority.mjs';
+import { assertControllerIdentity, readControlConfig, parseMigratedState, readFrozenPredecessor } from './studio-authority.mjs';
 import { nonNativePanchaReader } from './pancha-observed-head.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_REPOSITORY_ID: repositoryId,
@@ -11,13 +11,13 @@ if (!stateToken || !runnerToken) throw new Error('Queue credentials are missing;
 assertControllerIdentity(repository, repositoryId);
 const projects=readControlConfig(raw);
 const base='https://api.github.com';
-async function request(token,path,{method='GET',body,allow404=false}={}) {
-  const r=await fetch(base+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),
+async function request(token,path,{method='GET',body,allow404=false,redirect='follow',cache='default'}={}) {
+  const r=await fetch(base+path,{method,redirect,cache,headers:{...(token?{Authorization:'Bearer '+token}:{}),
     Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',
     'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),
     signal:AbortSignal.timeout(30000)});
   if (r.status===404 && allow404) return null;
-  if (!r.ok) throw new Error(method+' '+path+' returned '+r.status);
+  if (!r.ok) throw Object.assign(new Error(method+' '+path+' returned '+r.status),{status:r.status});
   const result=await r.text();
   return result?JSON.parse(result):null;
 }
@@ -101,7 +101,7 @@ async function load() {
   blob=data.sha; 
   return parseMigratedState(data);
 }
-const predecessor=verifyFrozenPredecessor(await request(null,PREDECESSOR_PATH),predecessorSha);
+const predecessor=await readFrozenPredecessor({own,anonymous:(path,opts)=>request(null,path,opts)},predecessorSha);
 const state=await load();
 if (state.startedAt!==predecessor.startedAt) throw new Error('Migrated state has a different history origin; refusing admission');
 const manual=requestRepo||requestTask||requestVersion?{id:runId,repository:requestRepo,task:requestTask,version:requestVersion||'',at:Date.now()}:null;
