@@ -535,7 +535,7 @@ jobs:
         id: upload-capture
         if: inputs.capture-upload-evidence && inputs.internal-only && inputs.final-dev-recheck && needs.plan.outputs.automatic-dev == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pinned-sha != '' && inputs.pinned-sha == needs.plan.outputs.sha && inputs.central-queue-id != '' && inputs.admitted-attempt == format('{0}', github.run_attempt) && inputs.capture-repository == github.repository && inputs.capture-repository-id == github.repository_id && inputs.capture-workflow-id != ''
         continue-on-error: true
-        uses: mohanpednekar/.github/actions/dev-upload-capture@dd0cb6746bbc4fc92f76943cbd9189711b633cb7
+        uses: mohanpednekar/.github/actions/dev-upload-capture@bd27f30d33511adc856882166c5d1a576b46cbb1
         with:
           repository: ${{ inputs.capture-repository }}
           repository-id: ${{ inputs.capture-repository-id }}
