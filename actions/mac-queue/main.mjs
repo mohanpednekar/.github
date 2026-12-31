@@ -1,13 +1,15 @@
-import { tick, readConfig, emptyState, drain, shouldRelay, devReceiptPresent, exactDevGreen, devEvidenceReader } from './controller.mjs';
+import { tick, drain, shouldRelay, devReceiptPresent, exactDevGreen, devEvidenceReader } from './controller.mjs';
 import { verifyRepositoryIdentity } from './project-contracts.mjs';
+import { assertControllerIdentity, readControlConfig, parseMigratedState, verifyFrozenPredecessor, PREDECESSOR_PATH } from './studio-authority.mjs';
 import { nonNativePanchaReader } from './pancha-observed-head.mjs';
 
-const { GITHUB_REPOSITORY: repository, GITHUB_SHA: initialCommit,
+const { GITHUB_REPOSITORY: repository, GITHUB_REPOSITORY_ID: repositoryId,
+  MAC_QUEUE_PREDECESSOR_SHA: predecessorSha, MAC_QUEUE_DRAIN_ONLY: drainOnly,
   GITHUB_TOKEN: stateToken, MAC_QUEUE_TOKEN: runnerToken, MAC_QUEUE_TARGETS: raw,
-  MAC_QUEUE_DRAIN_ONLY: drainOnly, REQUEST_REPO: requestRepo, REQUEST_TASK: requestTask, REQUEST_VERSION: requestVersion, GITHUB_RUN_ID: runId }=process.env;
+  REQUEST_REPO: requestRepo, REQUEST_TASK: requestTask, REQUEST_VERSION: requestVersion, GITHUB_RUN_ID: runId }=process.env;
 if (!stateToken || !runnerToken) throw new Error('Queue credentials are missing; nothing will be admitted.');
-const owner=repository.split('/')[0];
-const projects=readConfig(raw,owner);
+assertControllerIdentity(repository, repositoryId);
+const projects=readControlConfig(raw);
 const base='https://api.github.com';
 async function request(token,path,{method='GET',body,allow404=false}={}) {
   const r=await fetch(base+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),
@@ -94,22 +96,14 @@ async function save(state) {
 }
 async function load() {
   const ref=await own(refPath,{allow404:true});
-  if (!ref) {
-    // Publish the initial state branch atomically: if interrupted before create-ref,
-    // there is no branch and no admitted child; the next poll may safely bootstrap.
-    const state=emptyState();
-    const commit=await own('/repos/'+repository+'/git/commits/'+initialCommit);
-    const tree=await own('/repos/'+repository+'/git/trees',{method:'POST',body:{base_tree:commit.tree.sha,tree:[{path:'mac-queue-state.json',mode:'100644',type:'blob',content:JSON.stringify(state,null,2)+'\n'}]}});
-    const created=await own('/repos/'+repository+'/git/commits',{method:'POST',body:{message:'Initialize macOS queue state [skip ci]',tree:tree.sha,parents:[initialCommit]}});
-    await own('/repos/'+repository+'/git/refs',{method:'POST',body:{ref:'refs/heads/'+branch,sha:created.sha}});
-  }
+  if (!ref) throw new Error('Migrated queue state branch missing; refusing to initialize a new authority.');
   const data=await own(filePath+'?ref='+branch);
   blob=data.sha; 
-  const state=JSON.parse(Buffer.from(data.content,'base64').toString('utf8'));
-  if (!state.completed || !Array.isArray(state.manual) || !Object.hasOwn(state,'active')) throw new Error('Queue state invalid; refusing to admit any job.');
-  return state;
+  return parseMigratedState(data);
 }
+const predecessor=verifyFrozenPredecessor(await request(null,PREDECESSOR_PATH),predecessorSha);
 const state=await load();
+if (state.startedAt!==predecessor.startedAt) throw new Error('Migrated state has a different history origin; refusing admission');
 const manual=requestRepo||requestTask||requestVersion?{id:runId,repository:requestRepo,task:requestTask,version:requestVersion||'',at:Date.now()}:null;
 // A terminal outcome is durably recorded before the next admission is considered.
 // A single bounded Linux process bridges cron delays without a second Mac runner.

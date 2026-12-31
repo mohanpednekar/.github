@@ -26,13 +26,13 @@ test('retained successful admission from an older attempt never grants a manual 
 });
 
 
-test('Studio caller reads only the personal authoritative state, with scoped public fallback',async()=>{
+test('Studio caller reads only the Studio authoritative state, with scoped public fallback',async()=>{
   const calls=[];const fetcher=async(url,init)=>{
     calls.push([url,init.headers.Authorization]);
     return calls.length===1?{ok:false,status:403}:{ok:true,json:async()=>({encoding:'base64',content:Buffer.from(JSON.stringify(state)).toString('base64')})};
   };
   assert.deepEqual(await readQueueState('Mohan-Pednekar-Studio/pentastellar','test-only',fetcher),state);
-  const url='https://api.github.com/repos/mohanpednekar/.github/contents/mac-queue-state.json?ref=mac-queue-state';
+  const url='https://api.github.com/repos/Mohan-Pednekar-Studio/ci-orchestrator/contents/mac-queue-state.json?ref=mac-queue-state';
   assert.deepEqual(calls,[[url,'Bearer test-only'],[url,undefined]]);
   await assert.rejects(readQueueState('Mohan-Pednekar-Studio/unreviewed','test-only',fetcher),/Unregistered/);
   assert.equal(calls.length,2);
@@ -59,7 +59,7 @@ test('Studio Puzzall reads the same central state and cannot consume a personal 
   const calls=[];
   const fetcher=async url=>{calls.push(url);return {ok:true,json:async()=>({encoding:'base64',content:Buffer.from(JSON.stringify(newState)).toString('base64')})}};
   assert.deepEqual(await readQueueState(repo,'test-only',fetcher),newState);
-  assert.deepEqual(calls,['https://api.github.com/repos/mohanpednekar/.github/contents/mac-queue-state.json?ref=mac-queue-state']);
+  assert.deepEqual(calls,['https://api.github.com/repos/Mohan-Pednekar-Studio/ci-orchestrator/contents/mac-queue-state.json?ref=mac-queue-state']);
   assert.equal(admitted(oldState,newIdentity),false);
   assert.equal(admitted(newState,oldIdentity),false);
   assert.equal(admitted(newState,newIdentity),true);

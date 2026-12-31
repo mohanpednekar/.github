@@ -1,48 +1,12 @@
-name: Shared macOS queue
-# Opt-in only after *all* old Mac entrypoints have been converted and drained.
+name: Shared macOS queue (retired personal authority)
+# Do not run the old controller after the verified state authority cutover.
 on:
-  schedule:
-    - cron: '3-58/5 * * * *'
   workflow_dispatch:
-    inputs:
-      repository:
-        description: Registered repository for a manual request (leave blank to advance the normal queue)
-        required: false
-        type: string
-      task:
-        description: Registered manual task ID
-        required: false
-        type: string
-      version:
-        description: YY.M.D version for an explicitly registered candidate task only
-        required: false
-        type: string
-permissions:
-  contents: write # only the state branch, with the workflow's own token
-  actions: write # detect waiting manual dispatches, and dispatch the next controller run of this workflow
-concurrency:
-  group: shared-mac-queue
-  queue: max
-  cancel-in-progress: false
+permissions: {}
 jobs:
-  conduct:
-    if: github.ref == 'refs/heads/main' && vars.MAC_QUEUE_ENABLED == 'true'
+  retired:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - name: Advance the serial queue (bounded Linux polling)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MAC_QUEUE_TOKEN: ${{ secrets.MAC_QUEUE_TOKEN }}
-          MAC_QUEUE_DRAIN_ONLY: ${{ vars.MAC_QUEUE_DRAIN_ONLY }}
-          MAC_QUEUE_TARGETS: ${{ vars.MAC_QUEUE_TARGETS }}
-          REQUEST_REPO: ${{ inputs.repository }}
-          REQUEST_TASK: ${{ inputs.task }}
-          REQUEST_VERSION: ${{ inputs.version }}
-        run: node actions/mac-queue/main.mjs
+      - run: |
+          echo 'The shared queue has moved to Mohan-Pednekar-Studio/ci-orchestrator.'
+          exit 1
