@@ -98,7 +98,7 @@ export const deferralContract = repo => projectContract(repo)?.deferral ?? legac
 // Neither workflow inputs nor repository variables can substitute a controller.
 export function queueStatePath(repo) {
   if (!projectContract(repo)) throw new Error('Unregistered central queue caller');
-  return '/repos/mohanpednekar/.github/contents/mac-queue-state.json?ref=mac-queue-state';
+  return '/repos/Mohan-Pednekar-Studio/ci-orchestrator/contents/mac-queue-state.json?ref=mac-queue-state';
 }
 export function verifyRepositoryIdentity(repo, metadata) {
   const contract = projectContract(repo);
