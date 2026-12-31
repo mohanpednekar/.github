@@ -1,0 +1,59 @@
+import copy,json,unittest
+from pathlib import Path
+source=Path(__file__).resolve().parents[2]/'.github/workflows/auto-merge-oidc.yml'
+body=source.read_text().split("          python3 - <<'PYTHON'\n")[1].rsplit('          PYTHON',1)[0]
+ns={'__name__':'embedded_policy'}
+exec(compile('\n'.join(line[10:] for line in body.splitlines()),str(source),'exec'),ns,ns)
+globals().update({key:value for key,value in ns.items() if not key.startswith('__')})
+SHA='a'*40; REPO='Mohan-Pednekar-Studio/puzzall'
+BOT={'__typename':'Bot','login':'chatgpt-codex-connector[bot]'}
+def summary(**overrides):
+    state={'commit_sha': SHA,'status':'completed','has_unresolved_findings':False}
+    state.update(overrides)
+    return {'author':BOT,'editor':None,'createdAt':'2026-12-31T00:00:00Z','body':'<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 '+json.dumps({'code_review':state})+' -->'}
+def pr():
+    return {'number':1,'state':'open','draft':False,'user':{'login':'mohanpednekar'},'base':{'repo':{'full_name':REPO},'ref':'main','sha':'b'*40},'head':{'repo':{'full_name':REPO},'ref':'human/feature','sha':SHA},'auto_merge':None,'labels':[],'mergeable':True,'mergeable_state':'clean','changed_files':1}
+def run():
+    return {'id':1,'workflow_id':42,'path':'.github/workflows/ci.yml','event':'pull_request','head_sha':SHA,'head_branch':'human/feature','head_repository':{'full_name':REPO},'repository':{'full_name':REPO},'created_at':'2026-12-31T00:00:00Z','run_attempt':1,'status':'completed','conclusion':'success','pull_requests':[{'number':1,'head':{'sha':SHA},'base':{'ref':'main'}}]}
+class Tests(unittest.TestCase):
+    def test_good(self):
+        verify_review([summary()],[],SHA)
+        verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[])
+        verify_files(pr(),[{'filename':'src/main.swift'}],[])
+        verify_runs([{'total_count':1,'workflow_runs':[run()]}],{'id':42,'path':'.github/workflows/ci.yml'},pr(),REPO)
+    def test_review_decisions(self):
+        change={'id':1,'state':'CHANGES_REQUESTED','user':{'login':'reviewer'}}
+        comment=dict(change,id=2,state='COMMENTED')
+        with self.assertRaises(Hold): verify_review_decisions([change,comment])
+        verify_review_decisions([change,dict(change,id=3,state='APPROVED')])
+        with self.assertRaises(Hold): verify_review_decisions([change,dict(change,id=3,state='APPROVED',user={'login':'different'})])
+    def test_summary_failures(self):
+        for bad in [summary(commit_sha='a'*7),summary(commit_sha='b'*40),summary(status='pending'),summary(has_unresolved_findings=True),summary(has_unresolved_findings=None),dict(summary(),editor={'__typename':'User','login':'owner'}),dict(summary(),author={'__typename':'User','login':'chatgpt-codex-connector[bot]'})]:
+            with self.assertRaises(Hold): verify_review([bad],[],SHA)
+    def test_thread_failures(self):
+        for bad in [{'isResolved':False,'comments':{'nodes':[{'author':BOT}]}},{'isResolved':True,'comments':{'nodes':[{'author':BOT,'editor':{'__typename':'User','login':'owner'}}]}},{'isResolved':True,'comments':{'nodes':[]}}]:
+            with self.assertRaises(Hold): verify_review([summary()],[bad],SHA)
+    def test_pr_failures(self):
+        for bad in [dict(pr(),draft=True),dict(pr(),auto_merge={}),dict(pr(),labels=[{'name':'HOLD'}]),dict(pr(),mergeable=None),dict(pr(),head={'repo':{'full_name':REPO},'sha':SHA,'ref':'claude/foo'}),dict(pr(),base={'repo':{'full_name':REPO},'ref':'develop'}),dict(pr(),head={'repo':{'full_name':'fork/puzzall'}})]:
+            with self.assertRaises(Hold): verify_pr(bad,REPO,'main',{'mohanpednekar'},['hold'],[])
+        with self.assertRaises(Hold): verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[],'b'*40)
+    def test_renamed_control_file(self):
+        for bad in [[],[{'filename':'src/file','previous_filename':'.github/workflows/ci.yml'}],[{'filename':'scripts/release.sh'}]]:
+            with self.assertRaises(Hold): verify_files(pr(),bad,[])
+    def test_missing_provider_pr_association(self):
+        wf={'id':42,'path':'.github/workflows/ci.yml'}
+        no_pr=dict(run(),pull_requests=[])
+        pages=[{'total_count':1,'workflow_runs':[no_pr]}]
+        verify_runs(pages,wf,pr(),REPO,[pr()])
+        for bad in [[],[dict(pr(),number=2)],[dict(pr(),head=dict(pr()['head'],ref='other'))],[pr(),pr()]]:
+            with self.assertRaises(Hold): verify_runs(pages,wf,pr(),REPO,bad)
+        with self.assertRaises(Hold): verify_runs([{'total_count':1,'workflow_runs':[dict(no_pr,head_branch='wrong')]}],wf,pr(),REPO,[pr()])
+        with self.assertRaises(Hold): verify_runs([{'total_count':1,'workflow_runs':[dict(run(),pull_requests=[{'number':2,'head':{'sha':SHA},'base':{'ref':'main'}}])]}],wf,pr(),REPO,[pr()])
+    def test_ci_failures(self):
+        wf={'id':42,'path':'.github/workflows/ci.yml'}
+        for bad in [dict(run(),event='push'),dict(run(),workflow_id=43),dict(run(),pull_requests=[]),dict(run(),conclusion='failure'),dict(run(),head_sha='b'*40)]:
+            with self.assertRaises(Hold): verify_runs([{'total_count':1,'workflow_runs':[bad]}],wf,pr(),REPO)
+        with self.assertRaises(Hold): verify_runs([{'total_count':2,'workflow_runs':[run()]}],wf,pr(),REPO)
+        later=dict(run(),id=2,created_at='2026-12-31T01:00:00Z',status='in_progress',conclusion=None)
+        with self.assertRaises(Hold): verify_runs([{'total_count':2,'workflow_runs':[run()]},{'total_count':2,'workflow_runs':[later]}],wf,pr(),REPO)
+if __name__=='__main__': unittest.main()
