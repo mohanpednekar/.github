@@ -77,7 +77,7 @@ case "$*" in
 esac
 `;
   writeFileSync(mock,mockText,{mode:0o700});
-  const testCase=({runChange={},artifactChange={},attemptChange={},priorChange={},mutate=false,tokenOverride=token,zipCorrupt=false,duplicate=false}={})=>{
+  const testCase=({runChange={},artifactChange={},attemptChange={},priorChange={},mutate=false,tokenOverride=token,zipCorrupt=false,duplicate=false,callerChange={}}={})=>{
     writeFileSync(join(dir,'run.json'),JSON.stringify({...run,...runChange}));
     writeFileSync(join(dir,'attempt.json'),JSON.stringify({...run,...attemptChange}));
     writeFileSync(join(dir,'prior.json'),JSON.stringify({...run,run_attempt:1,updated_at:'2027-01-01T11:35:00Z',...priorChange}));
@@ -87,8 +87,11 @@ esac
     if(zipCorrupt)writeFileSync(join(dir,'receipt.zip'),'not immutable archive');
     try {
       execFileSync('bash',[pin],{env:{...process.env,PATH:dir+':'+process.env.PATH,FIXTURE:dir,MUTATE:String(mutate),
-        WORKFLOW:'store-release.yml',GITHUB_REPOSITORY:canonical,RECOVERY_DEV_RECEIPT:tokenOverride,
-        RECOVERY_EXPECTED_SHA:recoverySHA,GITHUB_OUTPUT:output},stdio:'pipe'});
+        WORKFLOW:'store-release.yml',VALIDATION_WORKFLOW:'native-validation.yml',GITHUB_REPOSITORY:canonical,GITHUB_REPOSITORY_ID:'342028987',
+        GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REF:'refs/heads/main',GITHUB_RUN_ID:'99',GITHUB_RUN_ATTEMPT:'1',
+        GITHUB_WORKFLOW_REF:canonical+'/.github/workflows/native-validation.yml@refs/heads/main',
+        GITHUB_SHA:recoverySHA,RECOVERY_DEV_RECEIPT:tokenOverride,
+        RECOVERY_EXPECTED_SHA:recoverySHA,GITHUB_OUTPUT:output,...callerChange},stdio:'pipe'});
       return readFileSync(output,'utf8');
     } catch {assert.equal(readFileSync(output,'utf8'),'');return null;}
   };
@@ -102,6 +105,10 @@ esac
        {artifactChange:{created_at:'2027-01-01T12:01:00Z'},
          tokenOverride:[id,attempt,artifactId,digest,Date.parse('2027-01-01T12:01:00Z')].join(':')},
        {attemptChange:{run_started_at:null}},{priorChange:{updated_at:'2027-01-01T11:40:00Z'}},
-       {zipCorrupt:true}]) assert.equal(testCase(opts),null,JSON.stringify(opts));
+       {callerChange:{GITHUB_REPOSITORY_ID:'1'}},{callerChange:{GITHUB_REPOSITORY:'mohanpednekar/tens'}},
+      {callerChange:{GITHUB_EVENT_NAME:'pull_request'}},{callerChange:{GITHUB_REF:'refs/heads/branch'}},
+      {callerChange:{GITHUB_WORKFLOW_REF:canonical+'/.github/workflows/diagnostic.yml@refs/heads/main'}},
+      {callerChange:{WORKFLOW:'other.yml'}},{callerChange:{VALIDATION_WORKFLOW:'other.yml'}},
+      {callerChange:{GITHUB_SHA:'b'.repeat(40)}},{callerChange:{GITHUB_RUN_ID:''}},{callerChange:{GITHUB_RUN_ATTEMPT:'0'}},{zipCorrupt:true}]) assert.equal(testCase(opts),null,JSON.stringify(opts));
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
