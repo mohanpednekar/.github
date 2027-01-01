@@ -32,8 +32,8 @@ function success(command,args,options={}){
 }
 test('reusable workflow freezes first-party code through proof, upload and distribution',()=>{
   const refs=[...workflow.matchAll(/^\s*uses: mohanpednekar\/\.github\/actions\/([^@]+)@([^\s]+)$/gm)];
-  assert.equal(refs.length,6);
-  assert.deepEqual(refs.map(r=>[r[1],r[2]]),[['mac-dev-preflight',reviewedPreflight],['wait-for-workflows',reviewed],['verify-ios-cloudkit',reviewed],['dev-upload-capture',reviewedCapture],['testflight-groups',reviewed],['testflight-groups',reviewed]]);
+  assert.equal(refs.length,7);
+  assert.deepEqual(refs.map(r=>[r[1],r[2]]),[['mac-dev-preflight',reviewedPreflight],['wait-for-workflows',reviewed],['verify-ios-cloudkit',reviewed],['dev-upload-capture',reviewedCapture],['testflight-groups',reviewed],['testflight-groups',reviewed],['testflight-groups',reviewed]]);
   assert.match(workflow,/ref: \$\{\{ needs\.plan\.outputs\.sha \}\}/);
   assert.match(workflow,/source-sha: \$\{\{ steps\.transport\.outputs\.sha \}\}/);
   assert.match(workflow,/SOURCE_SHA: \$\{\{ needs\.upload\.outputs\.source-sha \}\}/);
