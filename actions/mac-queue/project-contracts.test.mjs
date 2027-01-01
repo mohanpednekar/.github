@@ -75,3 +75,34 @@ test('Puzzall personal and prospective Studio aliases share the same independent
   assert.throws(()=>queueStatePath('Mohan-Pednekar-Studio/Puzzall'),/Unregistered/);
   assert.throws(()=>verifyRepositoryIdentity(previous,{id:1504612837,private:false,full_name:next}),/Unverified/);
 });
+
+test('recovery adapter is shared, immutable, canonical-only and binds actual caller context',async()=>{
+  const {recoveryContract,recoveryCallerContract}=await import('./project-contracts.mjs');
+  const {resolveRecoveryIdentity}=await import('../pin-dev-receipt/recovery-contract.mjs');
+  const sha='a'.repeat(40);
+  for(const [repo,repositoryId,devWorkflow,workflowId,nightlyId] of [
+    ['Mohan-Pednekar-Studio/tens',342028987,'store-release.yml',426982575,465894241],
+    ['Mohan-Pednekar-Studio/puzzall',1504612837,'testflight.yml',461997965,465893325],
+  ]) {
+    const contract=recoveryContract(repo);
+    assert.ok(Object.isFrozen(contract));
+    assert.equal(contract.nightlyId,nightlyId);
+    assert.equal(contract.devId,workflowId);
+    const e={GITHUB_REPOSITORY:repo,GITHUB_REPOSITORY_ID:String(repositoryId),GITHUB_EVENT_NAME:'workflow_dispatch',
+      GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:repo+'/.github/workflows/native-validation.yml@refs/heads/main',
+      GITHUB_SHA:sha,GITHUB_RUN_ID:'99',GITHUB_RUN_ATTEMPT:'1',RECOVERY_EXPECTED_SHA:sha,
+      WORKFLOW:devWorkflow,VALIDATION_WORKFLOW:'native-validation.yml'};
+    assert.deepEqual(resolveRecoveryIdentity(e),{repositoryId,workflowId});
+    assert.equal(recoveryCallerContract(e,sha).contract,contract);
+    for(const [key,value] of [['GITHUB_REPOSITORY_ID','1'],['GITHUB_EVENT_NAME','workflow_call'],
+      ['GITHUB_REF','refs/heads/other'],['GITHUB_WORKFLOW_REF',repo+'/.github/workflows/native-validation.yml@refs/heads/other'],
+      ['GITHUB_WORKFLOW_REF',repo+'/.github/workflows/diagnostic.yml@refs/heads/main'],
+      ['GITHUB_SHA','b'.repeat(40)],['GITHUB_RUN_ID','0'],['GITHUB_RUN_ATTEMPT',''],['WORKFLOW','other.yml'],['VALIDATION_WORKFLOW','other.yml']])
+      assert.throws(()=>resolveRecoveryIdentity({...e,[key]:value}),/No exact registered/);
+  }
+  for(const repo of ['mohanpednekar/tens','mohanpednekar/puzzall','Mohan-Pednekar-Studio/pentastellar',
+    'Mohan-Pednekar-Studio/panchatarka','other/tens','constructor','__proto__']) {
+    assert.equal(recoveryContract(repo),undefined);
+    assert.throws(()=>recoveryCallerContract({GITHUB_REPOSITORY:repo},sha),/No exact registered/);
+  }
+});
