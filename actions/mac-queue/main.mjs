@@ -2,6 +2,7 @@ import { tick, drain, shouldRelay, devReceiptPresent, exactDevGreen, devEvidence
 import { verifyRepositoryIdentity } from './project-contracts.mjs';
 import { assertControllerIdentity, readControlConfig, parseMigratedState, readFrozenPredecessor } from './studio-authority.mjs';
 import { nonNativePanchaReader } from './pancha-observed-head.mjs';
+import { retryRead } from './read-transport.mjs';
 
 const { GITHUB_REPOSITORY: repository, GITHUB_REPOSITORY_ID: repositoryId,
   MAC_QUEUE_PREDECESSOR_SHA: predecessorSha, MAC_QUEUE_DRAIN_ONLY: drainOnly,
@@ -12,14 +13,16 @@ assertControllerIdentity(repository, repositoryId);
 const projects=readControlConfig(raw);
 const base='https://api.github.com';
 async function request(token,path,{method='GET',body,allow404=false,redirect='follow',cache='default'}={}) {
-  const r=await fetch(base+path,{method,redirect,cache,headers:{...(token?{Authorization:'Bearer '+token}:{}),
-    Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',
-    'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),
-    signal:AbortSignal.timeout(30000)});
-  if (r.status===404 && allow404) return null;
-  if (!r.ok) throw Object.assign(new Error(method+' '+path+' returned '+r.status),{status:r.status});
-  const result=await r.text();
-  return result?JSON.parse(result):null;
+  return retryRead(async()=>{
+    const r=await fetch(base+path,{method,redirect,cache,headers:{...(token?{Authorization:'Bearer '+token}:{}),
+      Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',
+      'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),
+      signal:AbortSignal.timeout(30000)});
+    if (r.status===404 && allow404) return null;
+    if (!r.ok) throw Object.assign(new Error(method+' '+path+' returned '+r.status),{status:r.status});
+    const result=await r.text();
+    return result?JSON.parse(result):null;
+  },{method,pathname:path,report:event=>console.warn(JSON.stringify({status:'provider-read-retry',...event}))});
 }
 const remote=(path,opts)=>request(runnerToken,path,opts);
 const own=(path,opts)=>request(stateToken,path,opts);
