@@ -43,3 +43,11 @@ test('archive guard fails closed for an actual non-27 Xcode or iOS SDK',()=>{
   for(const sdk of ['26.6','28.0','270.0','27.beta','']) assert.notEqual(run('Xcode 27.1',sdk),0);
   for(const min of ['26','28','']) assert.notEqual(run('Xcode 27.1','27.1',min),0);
 });
+test('Apple TV rides the iOS Mac job, only for internal builds, and cannot fail the run',()=>{
+  const tv=workflow.split('      - name: Archive and upload Apple TV\n')[1].split('\n      - name: ')[0];
+  assert.match(tv,/if: steps\.transport\.outcome == 'success' && inputs\.tvos-scheme != '' && inputs\.internal-only\n/);
+  assert.match(tv,/continue-on-error: true\n\s+timeout-minutes: 30\n/);
+  assert.match(tv,/build=\$\(\(100000 \+ IOS_BUILD_NUMBER\)\)/);
+  const group=workflow.split('      - name: Add the Apple TV build to the internal dev group\n')[1].split('\n\n')[0];
+  assert.match(group,/continue-on-error: true/);
+});
