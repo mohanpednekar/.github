@@ -89,7 +89,7 @@ on:
         type: boolean
         default: false
       tvos-scheme:
-        description: Apple TV scheme to archive and upload after the iOS upload, in the same Mac job, for internal-only builds. Its build number is 100000 above the iOS one. A failure warns and never holds back iOS
+        description: Apple TV scheme to archive and upload after the iOS upload, in the same Mac job, for internal-only builds. Its build number is 100000 above the iOS one. A failure warns without failing the run. Skipped when nightly-group is set, whose promotion takes the newest build of any platform
         type: string
         default: ''
       xcodegen-dir:
@@ -277,7 +277,8 @@ jobs:
     if: needs.plan.outputs.upload == 'true' && (inputs.pinned-sha == '' || inputs.admitted-attempt == format('{0}', github.run_attempt))
     runs-on: ${{ inputs.runner }}
     # Archive, up to checks-timeout-minutes for the post-merge checks, then export and upload.
-    timeout-minutes: 120
+    # The Apple TV steps get their own allowance, so they cannot use up the iOS upload's.
+    timeout-minutes: ${{ inputs.tvos-scheme != '' && inputs.internal-only && 155 || 120 }}
     permissions:
       contents: read
       # wait-for-workflows. Callers must grant it too (a called workflow can't raise permissions),
@@ -534,7 +535,7 @@ jobs:
       # Same Mac job on purpose: a second Mac job would change what the shared queue sees.
       - name: Archive and upload Apple TV
         id: tvos
-        if: steps.transport.outcome == 'success' && inputs.tvos-scheme != '' && inputs.internal-only
+        if: steps.transport.outcome == 'success' && inputs.tvos-scheme != '' && inputs.internal-only && inputs.nightly-group == ''
         continue-on-error: true
         timeout-minutes: 30
         env:
@@ -551,9 +552,9 @@ jobs:
             -archivePath "$RUNNER_TEMP/TV.xcarchive" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$build" "${signing_args[@]}" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$build" ${signing_args[@]+"${signing_args[@]}"} \
             archive > "$RUNNER_TEMP/tv-archive.log" 2>&1 \
-            || { grep -E 'error:' "$RUNNER_TEMP/tv-archive.log" | sort -u | head -n 40; tail -n 40 "$RUNNER_TEMP/tv-archive.log"; echo "::warning::Apple TV archive failed"; exit 1; }
+            || { grep -E 'error:' "$RUNNER_TEMP/tv-archive.log" | sort -u | head -n 40 || true; tail -n 40 "$RUNNER_TEMP/tv-archive.log"; echo "::warning::Apple TV archive failed"; exit 1; }
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/TV.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \

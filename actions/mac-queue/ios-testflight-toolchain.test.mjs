@@ -45,7 +45,10 @@ test('archive guard fails closed for an actual non-27 Xcode or iOS SDK',()=>{
 });
 test('Apple TV rides the iOS Mac job, only for internal builds, and cannot fail the run',()=>{
   const tv=workflow.split('      - name: Archive and upload Apple TV\n')[1].split('\n      - name: ')[0];
-  assert.match(tv,/if: steps\.transport\.outcome == 'success' && inputs\.tvos-scheme != '' && inputs\.internal-only\n/);
+  assert.match(tv,/if: steps\.transport\.outcome == 'success' && inputs\.tvos-scheme != '' && inputs\.internal-only && inputs\.nightly-group == ''\n/);
+  // macOS ships bash 3.2, where an empty array is unbound under set -u.
+  assert.match(tv,/\$\{signing_args\[@\]\+"\$\{signing_args\[@\]\}"\}/);
+  assert.match(workflow,/timeout-minutes: \$\{\{ inputs\.tvos-scheme != '' && inputs\.internal-only && 155 \|\| 120 \}\}/);
   assert.match(tv,/continue-on-error: true\n\s+timeout-minutes: 30\n/);
   assert.match(tv,/build=\$\(\(100000 \+ IOS_BUILD_NUMBER\)\)/);
   const group=workflow.split('      - name: Add the Apple TV build to the internal dev group\n')[1].split('\n\n')[0];
