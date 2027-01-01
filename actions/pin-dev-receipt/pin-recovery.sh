@@ -7,11 +7,12 @@ sha="$RECOVERY_EXPECTED_SHA"
 [[ "$token" =~ ^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*:[a-f0-9]{64}:[1-9][0-9]*$ ]]
 [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
 IFS=: read -r id attempt artifact digest created <<<"$token"
-case "$repo:$WORKFLOW" in
-  Mohan-Pednekar-Studio/tens:store-release.yml) repository_id=342028987; workflow_id=426982575;;
-  Mohan-Pednekar-Studio/puzzall:testflight.yml) repository_id=1504612837; workflow_id=461997965;;
-  *) exit 1;;
-esac
+# Resolve the same reviewed adapter the controller uses, not caller-supplied
+# workflow IDs or owner-specific routing. The resolver validates the canonical
+# runtime repository ID, workflow/ref and immutable admitted source.
+identity="$(node "$(dirname "$0")/recovery-contract.mjs")"
+IFS=: read -r repository_id workflow_id <<<"$identity"
+[[ "$repository_id" =~ ^[1-9][0-9]*$ && "$workflow_id" =~ ^[1-9][0-9]*$ ]]
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 run() {
