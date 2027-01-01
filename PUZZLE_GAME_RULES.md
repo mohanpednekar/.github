@@ -18,9 +18,9 @@ A game that needs something another game already does moves it there instead of 
   mode toggles. They cost nothing.
 - Anything that helps, costs hint currency or an ad, or is barred in competition goes **at the top**: Hint,
   Check, Reveal.
-- Undo, Erase and overwriting are the same act. Taking back the latest entry or move is free. Taking back
-  earlier ones adds 1 second of time, then 2, and so on through the game; moving on resets the penalty count
-  to the highest penalty reached. Notes and crosses add nothing. Undo and Erase never cost currency.
+- Undo, Erase and overwriting are the same act. Taking back the latest entry or move is free, again after
+  every new move. Taking back earlier ones adds 1 second of time, then 2, and so on, and that count carries on
+  for the whole game. Notes and crosses add nothing. Undo and Erase never cost currency.
 - Check says how much is wrong and what taking it out would add, then the player chooses.
 - **How to play** is beside the title, one tap away, and opens by itself the first time a player meets a puzzle
   type. **Restart** sits next to it in solo play, with a destructive confirmation.
@@ -60,7 +60,8 @@ A game that needs something another game already does moves it there instead of 
 
 ## Hints, ads and purchases
 
-- A hint costs one unit of hint currency for everyone; showing the rest of a hint already paid for is free.
+- A hint costs one unit of hint currency unless a purchase the player made includes it; showing the rest of a
+  hint already paid for is free.
 - Ads are rewarded video the player chooses. No banners or pop-ups.
 - Internal and test builds use test ad IDs only.
 - Purchases follow Article IV of the Constitution.
