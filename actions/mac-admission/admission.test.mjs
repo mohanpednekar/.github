@@ -66,12 +66,22 @@ test('Studio Puzzall reads the same central state and cannot consume a personal 
   await assert.rejects(waitForAdmission({identity:newIdentity,read:async()=>oldState,attempts:1,sleep:async()=>{}}),/No matching/);
 });
 
-test('optional Nightly recovery binds receipt token to immutable lease; ordinary claims cannot omit or invent it',()=>{
+test('optional Nightly recovery binds receipt token to exact registered daily lease; ordinary claims cannot omit or invent it',()=>{
   const token='42:1:123:'+ 'a'.repeat(64)+':1798810000000';
-  const recovery={active:{...state.active,recoveryDevReceipt:token}};
-  assert.equal(admitted(recovery,{...identity,recoveryDevReceipt:token}),true);
-  assert.equal(admitted(recovery,identity),false);
-  assert.equal(admitted(recovery,{...identity,recoveryDevReceipt:'43:1:123:'+ 'a'.repeat(64)}),false);
-  assert.equal(admitted(state,{...identity,recoveryDevReceipt:token}),false);
-  assert.equal(admitted({active:{...state.active,recoveryDevReceipt:'42'}},{...identity,recoveryDevReceipt:'42'}),false);
+  const registered={...identity,repository:'Mohan-Pednekar-Studio/tens',workflow:'native-validation.yml'};
+  const canonical={active:{...registered,runId:12,key:registered.repository+':nightly'}};
+  const recovery={active:{...canonical.active,recoveryDevReceipt:token}};
+  const claim={...registered,recoveryDevReceipt:token};
+  assert.equal(admitted(recovery,claim),true);
+  assert.equal(admitted(recovery,registered),false);
+  assert.equal(admitted(recovery,{...claim,recoveryDevReceipt:'43:1:123:'+ 'a'.repeat(64)}),false);
+  assert.equal(admitted(canonical,claim),false);
+  assert.equal(admitted({active:{...recovery.active,recoveryDevReceipt:'42'}},{...claim,recoveryDevReceipt:'42'}),false);
+  for(const change of [{key:registered.repository+':manual'},{manual:{id:'manual'}},{workflow:'diagnostic.yml'},
+    {repository:'Mohan-Pednekar-Studio/panchatarka',key:'Mohan-Pednekar-Studio/panchatarka:nightly'},
+    {repository:'mohanpednekar/tens',key:'mohanpednekar/tens:nightly'},
+    {repository:'untrusted/example',key:'untrusted/example:nightly'}]) {
+    const modified={...recovery.active,...change};
+    assert.equal(admitted({active:modified},{...claim,repository:modified.repository,workflow:modified.workflow}),false);
+  }
 });
