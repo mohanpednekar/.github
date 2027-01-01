@@ -86,6 +86,30 @@ const contracts = freeze({
 });
 export const projectContract = repo =>
   typeof repo === 'string' && Object.hasOwn(contracts, repo) ? contracts[repo] : undefined;
+// The recovery lane is another per-project adapter, not generic caller metadata.
+// Canonical identities only: a predecessor alias never inherits this opt-in.
+const recoveryContracts = freeze({
+  'Mohan-Pednekar-Studio/tens': {nightlyId:465894241,nightlyWorkflow:'native-validation.yml',devId:426982575,devWorkflow:'store-release.yml',nativeJob:'native / ios'},
+  'Mohan-Pednekar-Studio/puzzall': {nightlyId:465893325,nightlyWorkflow:'native-validation.yml',devId:461997965,devWorkflow:'testflight.yml',nativeJob:'native-tests / iPhone and Apple Watch simulator tests'},
+});
+export const recoveryContract = repo =>
+  typeof repo === 'string' && Object.hasOwn(recoveryContracts, repo) ? recoveryContracts[repo] : undefined;
+
+// Both recovery admission and consumer check the actual GitHub runtime caller.
+// A configuration file, workflow input, or mutable alias cannot supply identity.
+export function recoveryCallerContract(e, expectedSha) {
+  const repo=e.GITHUB_REPOSITORY;
+  const project=projectContract(repo), contract=recoveryContract(repo);
+  if (!project || !contract ||
+      e.GITHUB_REPOSITORY_ID!==String(project.repositoryId) ||
+      e.GITHUB_EVENT_NAME!=='workflow_dispatch' || e.GITHUB_REF!=='refs/heads/main' ||
+      e.GITHUB_WORKFLOW_REF!==repo+'/.github/workflows/'+contract.nightlyWorkflow+'@refs/heads/main' ||
+      !/^[1-9][0-9]*$/.test(e.GITHUB_RUN_ID??'') || !/^[1-9][0-9]*$/.test(e.GITHUB_RUN_ATTEMPT??'') ||
+      !/^[a-f0-9]{40}$/.test(e.GITHUB_SHA??'') || expectedSha!==e.GITHUB_SHA)
+    throw new Error('No exact registered Nightly recovery caller identity');
+  return {project,contract};
+}
+
 export const devGates = Object.freeze(Object.fromEntries(
   Object.entries(contracts).map(([repo, contract]) => [repo, contract.devGates])
 ));
