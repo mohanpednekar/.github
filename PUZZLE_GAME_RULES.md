@@ -1,16 +1,18 @@
 # Puzzle game rules
 
 Product rules every one of my puzzle games follows, so each one is described once. The
-[Game Constitution](GAME_CONSTITUTION.md) sits above this file. A game's own `CLAUDE.md` holds what only it
-has (file names, code seams, extra modes) and may be stricter, never weaker.
+[Game Constitution](GAME_CONSTITUTION.md) sits above this file. A game's own `CLAUDE.md` or `AGENTS.md` holds
+what only it has (file names, code seams, extra modes) and may be stricter, never weaker. A mode where a rule cannot apply,
+such as an untimed one, says so there, and a rule a game does not meet yet is listed there as a gap.
 
 ## What each game owns
 
 Name, colours, artwork, story and progression theme, puzzle catalogue, the name of its hint currency, product
 and ad IDs, saves and release admission. Sharing a rule or a library never shares any of these.
 
-Shared mechanics and app behaviour live in [puzzlecore](https://github.com/Mohan-Pednekar-Studio/puzzlecore).
-A game that needs something another game already does moves it there instead of writing it again.
+Shared mechanics and app behaviour belong in [puzzlecore](https://github.com/Mohan-Pednekar-Studio/puzzlecore).
+A game that needs something another game already does moves it there instead of writing it again. A game that
+cannot depend on a part yet keeps its copy until it can.
 
 ## Board controls
 
@@ -63,24 +65,26 @@ A game that needs something another game already does moves it there instead of 
 - A hint costs one unit of hint currency unless a purchase the player made includes it; showing the rest of a
   hint already paid for is free.
 - Ads are rewarded video the player chooses. No banners or pop-ups.
-- Internal and test builds use test ad IDs only.
+- Real ad IDs go only into a production build; every TestFlight build uses test IDs.
 - Purchases follow Article IV of the Constitution.
 
 ## Reminders
 
 Opt-in from Settings only, never a first-run prompt. At most one passive alert a day, between 09:00 and 20:00
-local time, default 18:30. No urgency, payment or repeated messages.
+local time, default 18:30. No urgency, payment or repeated messages. A separate opt-in may add a wrist tap to
+that same alert.
 
 ## Puzzles and wording
 
 - No new puzzle type or pack merges without a clearance row (name status, mechanics, content origin, sources,
   decision) in the game's docs.
-- Player-facing names are generic or original; a registered puzzle brand appears only in a plain-text credit.
+- Player-facing names are generic, original or attested traditional names; a registered puzzle brand appears only in a plain-text credit.
 - Rules text, histories and art are written by us; levels are generated, never copied.
 - Player-facing text says *Today*, *Daily* or *daily challenges*, never "dailies".
 
 ## Tutorials and dev mode
 
-- Tutorial practice is separate: it never changes the wallet, unlocks, stats or saved puzzles.
+- Tutorial practice is separate: it never changes the wallet, unlocks, stats or saved puzzles, apart from a
+  starter gift granted at most once.
 - Dev tools exist in internal builds only, new progression features add their controls in the same change, and
   player behaviour never depends on them.
