@@ -1,7 +1,7 @@
 // One durable admission controller for every registered macOS workflow.
 // No signing secrets leave the application repositories.
 import { randomUUID } from 'node:crypto';
-import { projectContract, deferralContract } from './project-contracts.mjs';
+import { projectContract, deferralContract, recoveryContract } from './project-contracts.mjs';
 export { devGates } from './project-contracts.mjs';
 
 // Artifact existence is scheduling evidence only. The consumer downloads
@@ -106,15 +106,11 @@ export function canRetry(run, jobs) {
     // A full retry must not repeat any Mac job that already ran. In particular, never repeat an archive or successful native validation.
     jobs.every(j=>!mac(j)||dropped(j)||j.conclusion==='skipped');
 }
-// Explicitly reviewed existing consumers; no diagnostic/manual/Pancha opt-in.
-const recoveryContracts=Object.freeze({
-  'Mohan-Pednekar-Studio/tens': {nightlyId:465894241,devId:426982575,devWorkflow:'store-release.yml',nativeJob:'native / ios'},
-  'Mohan-Pednekar-Studio/puzzall': {nightlyId:465893325,devId:461997965,devWorkflow:'testflight.yml',nativeJob:'native-tests / iPhone and Apple Watch simulator tests'},
-});
-const validRecoveryOptIn=(p,t)=>Object.hasOwn(recoveryContracts,p.repository) &&
+// Only the exact reviewed per-project adapter may authorize recovery.
+const validRecoveryOptIn=(p,t)=>Boolean(recoveryContract(p.repository)) &&
   (p.branch??'main')==='main' && t.id==='nightly' && t.trigger==='daily' &&
-  t.workflow==='native-validation.yml' && !Object.keys(t.inputs??{}).length &&
-  p.tasks.filter(x=>x.id==='dev' && x.trigger==='change' && x.workflow===recoveryContracts[p.repository].devWorkflow).length===1;
+  t.workflow===recoveryContract(p.repository).nightlyWorkflow && !Object.keys(t.inputs??{}).length &&
+  p.tasks.filter(x=>x.id==='dev' && x.trigger==='change' && x.workflow===recoveryContract(p.repository).devWorkflow).length===1;
 const validId=n=>Number.isSafeInteger(n) && n>0;
 export function devReceiptIdentity(data,runId,sha,now=Date.now()) {
   if (!devReceiptPresent(data,runId,sha,now)) return null;
@@ -204,7 +200,7 @@ async function nightlyRecovery(p,t,sha,last,slot,state,api,now) {
       (Object.hasOwn(state.nightlyRecovery??{},key) &&
         (!/^\d+$/.test(String(state.nightlyRecovery[key])) || Number(state.nightlyRecovery[key])>=Number(slot))))
     return null;
-  const contract=recoveryContracts[p.repository];
+  const contract=recoveryContract(p.repository);
   const devTask=p.tasks.find(x=>x.id==='dev' && x.trigger==='change');
   const dev=devTask && completionFor(p,devTask,state);
   if (!dev || dev.slot!==sha || dev.sha!==sha || dev.conclusion!=='success' || dev.devReceipt!==true ||
@@ -396,11 +392,11 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     // to release an ordinary completed lease. An unavailable artifact proof
     // simply leaves this Dev ineligible for same-day recovery.
     let receiptIdentity, runStartedAt;
-    const recoveryContract=recoveryContracts[a.repository];
-    if (recoveryContract && (a.key===a.repository+':dev' || a.key===a.repository+':nightly')) {
+    const recoveryAdapter=recoveryContract(a.repository);
+    if (recoveryAdapter && (a.key===a.repository+':dev' || a.key===a.repository+':nightly')) {
       try {
         const attempt=await api.recoveryAttempt(a.repository,a.runId,run.run_attempt);
-        const expectedId=a.key.endsWith(':dev')?recoveryContract.devId:recoveryContract.nightlyId;
+        const expectedId=a.key.endsWith(':dev')?recoveryAdapter.devId:recoveryAdapter.nightlyId;
         if (attempt?.id===run.id && attempt.workflow_id===expectedId && attempt.run_attempt===run.run_attempt &&
             attempt.head_sha===a.sha && attempt.status==='completed' && attempt.conclusion===run.conclusion &&
             attempt.updated_at===run.updated_at && Number.isFinite(Date.parse(attempt.run_started_at)) &&
