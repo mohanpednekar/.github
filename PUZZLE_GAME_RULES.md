@@ -54,8 +54,8 @@ cannot depend on a part yet keeps its copy until it can.
 ## Progression, streaks and achievements
 
 - Higher difficulties are earned through play.
-- A daily streak is hard to lose by accident: any one daily keeps the day, a missed day can be repaired for a
-  week, and freezes are earned, never sold.
+- A daily streak is hard to lose by accident: missed days can be covered or repaired, and freezes are earned,
+  never sold. Each game says what finishes a day.
 - Every achievement can be earned free. Achievement IDs never change.
 - Old puzzles never change: dailies and packs are rebuilt from their seeds, so a generator change keeps the old
   path and starts the new one on a day nobody has played.
