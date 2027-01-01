@@ -65,3 +65,13 @@ test('Studio Puzzall reads the same central state and cannot consume a personal 
   assert.equal(admitted(newState,newIdentity),true);
   await assert.rejects(waitForAdmission({identity:newIdentity,read:async()=>oldState,attempts:1,sleep:async()=>{}}),/No matching/);
 });
+
+test('optional Nightly recovery binds receipt token to immutable lease; ordinary claims cannot omit or invent it',()=>{
+  const token='42:1:123:'+ 'a'.repeat(64)+':1798810000000';
+  const recovery={active:{...state.active,recoveryDevReceipt:token}};
+  assert.equal(admitted(recovery,{...identity,recoveryDevReceipt:token}),true);
+  assert.equal(admitted(recovery,identity),false);
+  assert.equal(admitted(recovery,{...identity,recoveryDevReceipt:'43:1:123:'+ 'a'.repeat(64)}),false);
+  assert.equal(admitted(state,{...identity,recoveryDevReceipt:token}),false);
+  assert.equal(admitted({active:{...state.active,recoveryDevReceipt:'42'}},{...identity,recoveryDevReceipt:'42'}),false);
+});
