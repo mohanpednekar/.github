@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectContract } from './project-contracts.mjs';
-import { tick, readConfig, emptyState, canRetry, devReceiptPresent, exactDevGreen, devGates, devDeferred } from './controller.mjs';
+import { tick, readConfig, emptyState, canRetry, devReceiptPresent, devReceiptIdentity, exactDevGreen, devGates, devDeferred } from './controller.mjs';
 const config=readConfig(JSON.stringify(['alpha','beta'].map(repo=>({repository:'owner/'+repo,tasks:[
   {id:'dev',workflow:'dev.yml',trigger:'change'},
   {id:'nightly',workflow:'daily.yml',trigger:'daily'},
@@ -735,4 +735,187 @@ test('Studio Puzzall exact Linux gates reject prior owner, wrong stable ID and w
   ci.head_repository.full_name=repo;ci.repository.id=1516889559;assert.equal(await f.check(),false);
   ci.repository.id=1504612837;codeql.workflow_id=1;assert.equal(await f.check(),false);
   codeql.workflow_id=462143716;assert.equal(await f.check(),true);
+});
+
+const recoveryRepo='Mohan-Pednekar-Studio/tens', recoverySha='a'.repeat(40), failedSha='b'.repeat(40);
+const recoverySlot=String(Math.floor(now/86400000));
+function recoveryFixture({optIn=true}={}) {
+  const f=fixture();
+  const projects=readConfig(JSON.stringify([{repository:recoveryRepo,tasks:[
+    {id:'dev',workflow:'store-release.yml',trigger:'change'},
+    {id:'nightly',workflow:'native-validation.yml',trigger:'daily',recoverNightly:optIn},
+  ]}]),'Mohan-Pednekar-Studio');
+  f.heads[recoveryRepo]=recoverySha;
+  const failure=f.state.completed[recoveryRepo+':nightly']={slot:recoverySlot,sha:failedSha,at:now-40000,runId:11,runAttempt:1,
+    runUpdatedAt:new Date(now-50000).toISOString(),runStartedAt:new Date(now-200000).toISOString(),runObservedAt:now-40000,conclusion:'failure'};
+  const dev=f.state.completed[recoveryRepo+':dev']={slot:recoverySha,sha:recoverySha,at:now-10000,runId:12,runAttempt:2,
+    runUpdatedAt:new Date(now-20000).toISOString(),runStartedAt:new Date(now-35000).toISOString(),runObservedAt:now-10000,conclusion:'success',devReceipt:true,
+    receiptIdentity:{id:50,digest:'sha256:'+ 'c'.repeat(64),createdAt:now-25000}};
+  const identity={id:342028987,full_name:recoveryRepo};
+  const exact=(record,file,at,workflow_id)=>({id:record.runId,head_sha:record.sha,head_branch:'main',event:'workflow_dispatch',
+    path:'.github/workflows/'+file,workflow_id,display_title:'macq:admitted',repository:identity,head_repository:identity,run_attempt:record.runAttempt,status:'completed',
+    conclusion:record.conclusion,updated_at:new Date(at).toISOString(),run_started_at:record.runStartedAt});
+  const failedRun=exact(failure,'native-validation.yml',now-50000,465894241), signedRun=exact(dev,'store-release.yml',now-20000,426982575);
+  f.api.run=async(repo,id)=>id===11?failedRun:signedRun;
+  const priorRun={...signedRun,run_attempt:1,updated_at:new Date(now-36000).toISOString()};
+  f.api.recoveryAttempt=async(repo,id,attempt)=>id===11?failedRun:attempt===1?priorRun:signedRun;
+  const job={run_id:11,head_sha:failedSha,head_branch:'main',run_attempt:1,status:'completed'};
+  const failedJob={...job,id:3,name:'native / ios',labels:['xcode-27'],runner_id:12,runner_name:'runner',
+    conclusion:'failure',steps:[{status:'completed',conclusion:'failure'}]};
+  const jobs=[{...job,id:1,name:'admission',labels:['ubuntu-latest'],conclusion:'success'},
+    {...job,id:2,name:'pin',labels:['ubuntu-latest'],conclusion:'success'},failedJob,
+    {...job,id:4,name:'promote',conclusion:'skipped'}];
+  f.api.recoveryJobs=async()=>({total_count:jobs.length,jobs});
+  f.api.receiptIdentity=async(repo,id,sha)=>id===12&&sha===recoverySha?{...dev.receiptIdentity}:null;
+  f.api.devReceipt=async(repo,id,sha)=>id===12&&sha===recoverySha;
+  const step=(extra={})=>f.step({projects,...extra});
+  return {f,step,projects,failure,dev,failedRun,signedRun,failedJob,jobs,priorRun};
+}
+test('opt-in recovery of terminal native failure requires confirmed newer Dev and durable one-shot receipt pin',async()=>{
+  const {f,step}=recoveryFixture();
+  assert.equal((await step()).task,'nightly');
+  assert.equal(f.stored.nightlyRecovery[recoveryRepo+':nightly'],recoverySlot);
+  assert.equal(f.state.active.recoveryDevReceipt,'12:2:50:'+ 'c'.repeat(64)+':'+(now-25000));
+  const dispatch=f.calls.find(c=>c[0]==='dispatch');
+  assert.equal(dispatch[3].recovery_dev_receipt,'12:2:50:'+ 'c'.repeat(64)+':'+(now-25000));
+  assert.equal(dispatch[3].expected_sha,recoverySha);
+  // A terminal failed recovery is not eligible again even if another green Dev arrives.
+  f.api.run=async()=>({run_attempt:1,status:'completed',conclusion:'failure',head_sha:recoverySha});
+  f.api.jobs=async()=>[{labels:['xcode-27'],runner_name:'runner',conclusion:'failure'}];
+  assert.equal((await step()).status,'finished');
+  assert.equal((await step()).status,'idle');
+});
+test('old policy remains default; invalid or incomplete recovery proofs do not dispatch',async()=>{
+  const cases=[
+    x=>x.dev.devReceipt=false,x=>delete x.dev.devReceipt,x=>x.dev.devReceipt='true',
+    x=>x.dev.runObservedAt=x.failure.runObservedAt,x=>x.dev.runObservedAt=now+1,x=>x.dev.slot=failedSha,
+    x=>x.dev.runId=0,x=>x.failure.runId=0,x=>x.failure.sha=recoverySha,
+    x=>x.failure.conclusion='success',x=>x.failedRun.status='in_progress',x=>x.signedRun.status='in_progress',
+    x=>x.signedRun.head_sha=failedSha,x=>x.signedRun.updated_at=new Date(x.failure.at).toISOString(),
+    x=>x.failedJob.runner_name='',x=>x.failedJob.head_sha=recoverySha,
+    x=>x.failedJob.run_attempt=2,x=>x.f.api.receiptIdentity=async()=>null,
+    x=>x.f.api.receiptIdentity=async()=>{throw Error('receipt outage')},
+    x=>delete x.failure.runAttempt,x=>delete x.dev.runAttempt,x=>delete x.dev.receiptIdentity,
+    x=>x.failedRun.run_attempt=2,x=>x.signedRun.run_attempt=3,
+    x=>x.failedRun.workflow_id=999,x=>x.signedRun.workflow_id=999,
+    x=>x.failedJob.conclusion='cancelled',x=>x.failedJob.conclusion='startup_failure',
+    x=>x.jobs[0].conclusion='failure',x=>x.failedJob.name='unregistered mac',
+    x=>delete x.failedJob.steps,x=>delete x.failedJob.runner_id,
+    x=>x.f.api.recoveryJobs=async()=>({total_count:5,jobs:x.jobs}),
+    x=>x.jobs[0].id=x.jobs[1].id,
+    x=>x.f.api.receiptIdentity=async()=>({...x.dev.receiptIdentity,id:51}),
+    x=>x.f.api.receiptIdentity=async()=>({...x.dev.receiptIdentity,digest:'sha256:'+ 'd'.repeat(64)}),
+    x=>delete x.dev.receiptIdentity.createdAt,x=>x.dev.receiptIdentity.createdAt=now-45000,
+    x=>x.dev.receiptIdentity.createdAt=now-39000,x=>x.dev.receiptIdentity.createdAt=now-35000,
+    x=>x.dev.receiptIdentity.createdAt=now-19000,
+    x=>x.priorRun.updated_at=new Date(now-35000).toISOString(),
+    x=>delete x.signedRun.run_started_at,x=>delete x.failure.runObservedAt,x=>delete x.dev.runObservedAt,
+    x=>x.f.api.recoveryAttempt=async()=>null,
+    x=>x.f.api.green=async()=>false,
+    x=>x.f.state.cooldowns={[recoveryRepo+':nightly']:{slot:recoverySlot,until:now+10000}},
+    x=>x.f.state.nightlyRecovery={[recoveryRepo+':nightly']:recoverySlot},
+  ];
+  assert.equal((await recoveryFixture({optIn:false}).step()).status,'idle');
+  for(const mutate of cases) {
+    const x=recoveryFixture();mutate(x);
+    assert.notEqual((await x.step()).task,'nightly',String(mutate));
+    assert.notEqual(x.f.state.active?.key,recoveryRepo+':nightly');
+  }
+});
+test('recovery verifies fresh green receipt again before grant and loses no ambiguity',async()=>{
+  const x=recoveryFixture();
+  let reads=0;x.f.api.receiptIdentity=async()=>++reads===1?x.dev.receiptIdentity:null;
+  assert.equal((await x.step()).status,'idle');
+  assert.equal(x.f.state.nightlyRecovery,undefined);
+  const y=recoveryFixture();
+  y.f.api.dispatch=async()=>{throw Error('lost dispatch')};
+  await assert.rejects(y.step(),/lost dispatch/);
+  assert.equal(y.f.stored.nightlyRecovery[recoveryRepo+':nightly'],recoverySlot);
+  assert.equal((await y.step()).status,'dispatch-uncertain');
+});
+test('recovery opt-in cannot apply to manual, weekly, generic repos or injected run-ID',()=>{
+  for(const task of [
+    {id:'nightly',workflow:'native-validation.yml',trigger:'weekly',recoverNightly:true},
+    {id:'screenshots',workflow:'native-validation.yml',trigger:'manual',recoverNightly:true},
+    {id:'nightly',workflow:'native-validation.yml',trigger:'daily',inputs:{recovery_dev_receipt:'12'}},
+  ]) assert.throws(()=>readConfig(JSON.stringify([{repository:recoveryRepo,tasks:[task]}]),'Mohan-Pednekar-Studio'));
+  assert.throws(()=>readConfig(JSON.stringify([{repository:'owner/app',tasks:[{id:'nightly',workflow:'native-validation.yml',trigger:'daily',recoverNightly:true}]}]),'owner'));
+});
+
+test('precise same-day recovery fails closed on status changes during immutable receipt read',async()=>{
+  const x=recoveryFixture();let n=0;
+  x.f.api.receiptIdentity=async()=>{if(++n===2)x.signedRun.status='in_progress';return x.dev.receiptIdentity;};
+  assert.equal((await x.step()).status,'idle');
+  const y=recoveryFixture();let runs=0;
+  y.f.api.run=async(repo,id)=>{
+    if(id===11 && ++runs>=4)y.failedRun.run_attempt=2;
+    return id===11?y.failedRun:y.signedRun;
+  };
+  assert.equal((await y.step()).status,'idle');
+});
+test('known contract only; diagnostic input and incompatible Pancha opt-in rejected',()=>{
+  for(const repo of ['Mohan-Pednekar-Studio/tens','Mohan-Pednekar-Studio/puzzall','Mohan-Pednekar-Studio/panchatarka']) {
+    const dev={id:'dev',workflow:repo.endsWith('tens')?'store-release.yml':'testflight.yml',trigger:'change'};
+    for (const inputs of [{capture_watch:'true'},{watch_only:'true'}]) {
+      assert.throws(()=>readConfig(JSON.stringify([{repository:repo,tasks:[dev,
+        {id:'nightly',workflow:'native-validation.yml',trigger:'daily',recoverNightly:true,inputs}]}]),'Mohan-Pednekar-Studio'));
+    }
+    if(repo.endsWith('panchatarka')) assert.throws(()=>readConfig(JSON.stringify([{repository:repo,tasks:[dev,
+      {id:'nightly',workflow:'native-validation.yml',trigger:'daily',recoverNightly:true}]}]),'Mohan-Pednekar-Studio'));
+  }
+});
+test('immutable artifact identity requires exact live provider metadata, ID, digest and bounded size',()=>{
+  const a={id:50,name:'dev-receipt',expired:false,digest:'sha256:'+ 'c'.repeat(64),size_in_bytes:600,
+    expires_at:new Date(now+60000).toISOString(),created_at:new Date(now-25000).toISOString(),workflow_run:{id:12,head_branch:'main',head_sha:recoverySha}};
+  const data=artifacts=>({artifacts,total_count:artifacts.length});
+  assert.deepEqual(devReceiptIdentity(data([a]),12,recoverySha,now),{id:50,digest:a.digest,createdAt:now-25000});
+  for(const changes of [{id:0},{digest:null},{size_in_bytes:0},{size_in_bytes:65537},{created_at:null},{expires_at:new Date(now-1).toISOString()}])
+    assert.equal(devReceiptIdentity(data([{...a,...changes}]),12,recoverySha,now),null);
+  assert.throws(()=>devReceiptIdentity(data([a,a]),12,recoverySha,now));
+});
+
+test('one-shot recovery marker survives exhausted no-Mac attempts and future day remains independently due',async()=>{
+  const x=recoveryFixture();
+  await x.step();
+  x.f.state.active.runAttempt=8;
+  x.f.api.run=async()=>({id:10,status:'completed',conclusion:'cancelled',run_attempt:8,head_sha:recoverySha});
+  x.f.api.jobs=async()=>[{labels:['xcode-27'],conclusion:'cancelled',steps:[],runnerDropConfirmed:true}];
+  assert.equal((await x.step()).conclusion,'no-mac');
+  assert.equal(x.f.state.nightlyRecovery[recoveryRepo+':nightly'],recoverySlot);
+  assert.equal((await x.step({now:now+16*60000})).status,'idle');
+  assert.equal((await x.step({now:now+86400000})).task,'nightly');
+  assert.equal(x.f.state.active.recoveryDevReceipt,undefined);
+});
+
+test('Dev finalization records attempt bound immutable artifact only after a stable provider reread',async()=>{
+  const x=recoveryFixture(), {f}=x;
+  f.state.active={repository:recoveryRepo,workflow:'store-release.yml',queueId:'dev',
+    key:recoveryRepo+':dev',slot:recoverySha,sha:recoverySha,runAttempt:2,runId:12};
+  f.api.jobs=async()=>[];
+  assert.equal((await x.step()).status,'finished');
+  const completed=f.state.completed[recoveryRepo+':dev'];
+  assert.equal(completed.runAttempt,2);
+  assert.equal(completed.runUpdatedAt,x.signedRun.updated_at);
+  assert.deepEqual(completed.receiptIdentity,x.dev.receiptIdentity);
+  const y=recoveryFixture();
+  y.f.state.active={...f.state.completed[recoveryRepo+':dev'],repository:recoveryRepo,
+    workflow:'store-release.yml',queueId:'dev',key:recoveryRepo+':dev'};
+  y.f.api.jobs=async()=>[];
+  y.f.api.receiptIdentity=async()=>{y.signedRun.run_attempt=3;return y.dev.receiptIdentity;};
+  // Return a snapshot, as API responses are independent values.
+  y.f.api.run=async()=>({...y.signedRun});
+  assert.equal((await y.step()).status,'finished');
+  assert.equal(y.f.state.completed[recoveryRepo+':dev'].receiptIdentity,undefined);
+});
+
+test('provider completion observed after tick started records newer actual observation, not earlier tick time',async()=>{
+  const x=recoveryFixture(), {f}=x;
+  x.signedRun.updated_at=new Date(now+1000).toISOString();
+  f.state.active={repository:recoveryRepo,workflow:'store-release.yml',queueId:'dev',
+    key:recoveryRepo+':dev',slot:recoverySha,sha:recoverySha,runAttempt:2,runId:12};
+  f.api.jobs=async()=>[];
+  await x.step({observeNow:()=>now+2000});
+  const record=f.state.completed[recoveryRepo+':dev'];
+  assert.equal(record.at,now); // preserve old scheduling age, use new observation for recovery
+  assert.equal(record.runObservedAt,now+2000);
 });
