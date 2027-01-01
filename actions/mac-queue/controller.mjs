@@ -1,7 +1,7 @@
 // One durable admission controller for every registered macOS workflow.
 // No signing secrets leave the application repositories.
 import { randomUUID } from 'node:crypto';
-import { projectContract, deferralContract } from './project-contracts.mjs';
+import { projectContract, deferralContract, recoveryContract } from './project-contracts.mjs';
 export { devGates } from './project-contracts.mjs';
 
 // Artifact existence is scheduling evidence only. The consumer downloads
@@ -106,6 +106,23 @@ export function canRetry(run, jobs) {
     // A full retry must not repeat any Mac job that already ran. In particular, never repeat an archive or successful native validation.
     jobs.every(j=>!mac(j)||dropped(j)||j.conclusion==='skipped');
 }
+// Only the exact reviewed per-project adapter may authorize recovery.
+const validRecoveryOptIn=(p,t)=>Boolean(recoveryContract(p.repository)) &&
+  (p.branch??'main')==='main' && t.id==='nightly' && t.trigger==='daily' &&
+  t.workflow===recoveryContract(p.repository).nightlyWorkflow && !Object.keys(t.inputs??{}).length &&
+  p.tasks.filter(x=>x.id==='dev' && x.trigger==='change' && x.workflow===recoveryContract(p.repository).devWorkflow).length===1;
+const validId=n=>Number.isSafeInteger(n) && n>0;
+export function devReceiptIdentity(data,runId,sha,now=Date.now()) {
+  if (!devReceiptPresent(data,runId,sha,now)) return null;
+  const a=data.artifacts.find(a=>a.name==='dev-receipt' && a.expired===false);
+  if (!validId(a.id) || !/^sha256:[a-f0-9]{64}$/.test(a.digest??'') || !validId(a.size_in_bytes) ||
+      a.size_in_bytes>65536 || !Number.isSafeInteger(Date.parse(a.created_at))) return null;
+  return {id:a.id,digest:a.digest,createdAt:Date.parse(a.created_at)};
+}
+const receiptToken=(record)=>validId(record?.runId) && validId(record.runAttempt) &&
+  validId(record.receiptIdentity?.id) && /^sha256:[a-f0-9]{64}$/.test(record.receiptIdentity?.digest??'') &&
+  validId(record.receiptIdentity?.createdAt)
+    ? [record.runId,record.runAttempt,record.receiptIdentity.id,record.receiptIdentity.digest.slice(7),record.receiptIdentity.createdAt].join(':') : null;
 export function readConfig(raw, owner) {
   const value = JSON.parse(raw);
   if (!Array.isArray(value) || !value.length) throw new Error('Configure registered projects first');
@@ -124,7 +141,11 @@ export function readConfig(raw, owner) {
           !['change','daily','weekly','manual'].includes(t.trigger) ||
           ids.has(p.repository + ':' + t.id)) throw new Error('Invalid or duplicate task');
       ids.add(p.repository + ':' + t.id);
-      if (t.inputs && Object.keys(t.inputs).some(k => ['queue_id','expected_sha'].includes(k)))
+      if (t.recoverNightly === true && !validRecoveryOptIn(p,t))
+        throw new Error('Nightly recovery requires an exact registered Studio main daily caller');
+      if (t.recoverNightly !== undefined && typeof t.recoverNightly!=='boolean')
+        throw new Error('Invalid Nightly recovery opt-in');
+      if (t.inputs && Object.keys(t.inputs).some(k => ['queue_id','expected_sha','recovery_dev_receipt','recovery_dev_run_id'].includes(k)))
         throw new Error('Reserved dispatch inputs');
       if (t.inputs && Object.values(t.inputs).some(v => typeof v !== 'string'))
         throw new Error('Task inputs must be strings');
@@ -167,8 +188,95 @@ async function greenChange(p,sha,api) {
   try { return await api.green(p.repository,p.branch,sha)===true; }
   catch { return false; }
 }
+// Opt-in only after an exact protected consumer binds the complete immutable
+// Dev receipt token (run, attempt, artifact ID, digest) before any Mac job.
+async function nightlyRecovery(p,t,sha,last,slot,state,api,now) {
+  const key=idOf(p,t), validSha=value=>typeof value==='string' && /^[a-f0-9]{40}$/.test(value);
+  if (t.recoverNightly!==true || !validRecoveryOptIn(p,t) ||
+      last?.slot!==slot || last.conclusion!=='failure' ||
+      !validSha(sha) || !validSha(last.sha) || sha===last.sha ||
+      !validId(last.runId) || !validId(last.runAttempt) || !Number.isFinite(last.at) ||
+      !validId(last.runObservedAt) || day(last.runObservedAt)!==day(now) ||
+      (Object.hasOwn(state.nightlyRecovery??{},key) &&
+        (!/^\d+$/.test(String(state.nightlyRecovery[key])) || Number(state.nightlyRecovery[key])>=Number(slot))))
+    return null;
+  const contract=recoveryContract(p.repository);
+  const devTask=p.tasks.find(x=>x.id==='dev' && x.trigger==='change');
+  const dev=devTask && completionFor(p,devTask,state);
+  if (!dev || dev.slot!==sha || dev.sha!==sha || dev.conclusion!=='success' || dev.devReceipt!==true ||
+      !receiptToken(dev) || !validId(dev.runObservedAt) || dev.runObservedAt<=last.runObservedAt || dev.runObservedAt>now ||
+      dev.receiptIdentity.createdAt<=last.runObservedAt)
+    return null;
+  const repoId=projectContract(p.repository).repositoryId;
+  const exact=(r,record,workflow,id)=>r?.id===record.runId && r.head_sha===record.sha &&
+    r.head_branch===p.branch && r.event==='workflow_dispatch' && r.path==='.github/workflows/'+workflow &&
+    r.workflow_id===id && r.repository?.full_name===p.repository && r.repository?.id===repoId &&
+    r.head_repository?.full_name===p.repository && r.head_repository?.id===repoId &&
+    /^macq:.+/.test(r.display_title??'') && r.run_attempt===record.runAttempt && r.status==='completed' &&
+    r.conclusion===record.conclusion && Number.isFinite(Date.parse(r.updated_at)) &&
+    r.updated_at===record.runUpdatedAt && Date.parse(r.updated_at)<=record.runObservedAt;
+  // GitHub's artifact relationship does not name a run attempt. Require
+  // the exact attempt endpoint and a creation timestamp strictly inside the
+  // attempt. For a rerun, prove the preceding attempt ended before this
+  // attempt started; overlapping/unknown clocks cannot establish ownership.
+  const attemptWindow=async(record,workflow,id)=>{
+    const r=await api.recoveryAttempt(p.repository,record.runId,record.runAttempt);
+    if (!exact(r,record,workflow,id) || !Number.isFinite(Date.parse(r.run_started_at))) return false;
+    const start=Date.parse(r.run_started_at), end=Date.parse(r.updated_at);
+    if (start>=end || r.run_started_at!==record.runStartedAt) return false;
+    if(record.runAttempt>1) {
+      const prior=await api.recoveryAttempt(p.repository,record.runId,record.runAttempt-1);
+      if (prior?.id!==record.runId || prior.workflow_id!==id || prior.head_sha!==record.sha ||
+          prior.head_branch!==p.branch || prior.event!=='workflow_dispatch' || prior.path!=='.github/workflows/'+workflow ||
+          prior.repository?.id!==repoId || prior.repository?.full_name!==p.repository ||
+          prior.head_repository?.id!==repoId || prior.head_repository?.full_name!==p.repository ||
+          prior.run_attempt!==record.runAttempt-1 || prior.status!=='completed' ||
+          !Number.isFinite(Date.parse(prior.updated_at)) || Date.parse(prior.updated_at)>=start) return false;
+    }
+    return !record.receiptIdentity || (record.receiptIdentity.createdAt>start &&
+      record.receiptIdentity.createdAt<=end);
+  };
+  const runs=async()=>{
+    const failed=await api.run(p.repository,last.runId);
+    const signed=await api.run(p.repository,dev.runId);
+    if (!(exact(failed,last,t.workflow,contract.nightlyId) && exact(signed,dev,devTask.workflow,contract.devId) &&
+      Date.parse(signed.updated_at)>last.runObservedAt &&
+      await attemptWindow(last,t.workflow,contract.nightlyId) &&
+      await attemptWindow(dev,devTask.workflow,contract.devId))) return false;
+    // The exact old attempt endpoint can remain completed after a retry
+    // begins; check the latest provider attempts again AFTER all reads.
+    return exact(await api.run(p.repository,last.runId),last,t.workflow,contract.nightlyId) &&
+      exact(await api.run(p.repository,dev.runId),dev,devTask.workflow,contract.devId);
+  };
+  try {
+    if (!await runs()) return null;
+    const data=await api.recoveryJobs(p.repository,last.runId,last.runAttempt);
+    if (!completeList(data,'jobs') || data.jobs.length!==4 ||
+        new Set(data.jobs.map(j=>j.id)).size!==4 ||
+        data.jobs.some(j=>!validId(j.id) || j.run_id!==last.runId || j.head_sha!==last.sha ||
+          j.head_branch!==p.branch || j.run_attempt!==last.runAttempt || j.status!=='completed')) return null;
+    const named=name=>data.jobs.filter(j=>j.name===name);
+    const [native]=named(contract.nativeJob);
+    if (named(contract.nativeJob).length!==1 || !['failure','timed_out'].includes(native.conclusion) ||
+        !native.labels?.includes('xcode-27') || !validId(native.runner_id) || !native.runner_name ||
+        !Array.isArray(native.steps) || !native.steps.some(s=>s.status==='completed' &&
+          ['failure','timed_out'].includes(s.conclusion)) ||
+        !['admission','pin'].every(name=>named(name).length===1 && named(name)[0].conclusion==='success' &&
+          named(name)[0].labels?.some(label=>/^ubuntu(?:-|$)/i.test(label))) ||
+        named('promote').length!==1 || named('promote')[0].conclusion!=='skipped') return null;
+    const artifact=await api.receiptIdentity(p.repository,dev.runId,sha);
+    if (artifact?.id!==dev.receiptIdentity.id || artifact?.digest!==dev.receiptIdentity.digest || artifact?.createdAt!==dev.receiptIdentity.createdAt ||
+        !await greenChange(p,sha,api) || await api.head(p.repository,p.branch)!==sha ||
+        !await runs()) return null;
+    const finalArtifact=await api.receiptIdentity(p.repository,dev.runId,sha);
+    if (finalArtifact?.id!==artifact.id || finalArtifact?.digest!==artifact.digest || finalArtifact?.createdAt!==artifact.createdAt || !await runs() ||
+        await api.head(p.repository,p.branch)!==sha) return null;
+    return receiptToken(dev);
+  } catch { return null; }
+}
+
 // Polling steps never select another item while the admitted child is not terminal.
-export async function tick({state, projects, api, save, now=Date.now(), manual, uuid=randomUUID, admitNew=true}) {
+export async function tick({state, projects, api, save, now=Date.now(), manual, uuid=randomUUID, admitNew=true, observeNow=()=>now}) {
   if (manual) {
     const project = projects.find(p => p.repository === manual.repository);
     const task = project?.tasks.find(t => t.id === manual.task && t.trigger === 'manual');
@@ -280,10 +388,41 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
     }
     const receipt=admittedTask?.trigger==='change' && run.conclusion==='success'
       ? {devReceipt:await api.devReceipt(a.repository,a.runId,a.sha)} : {};
+    // Recovery evidence is additive, never inferred for old records or required
+    // to release an ordinary completed lease. An unavailable artifact proof
+    // simply leaves this Dev ineligible for same-day recovery.
+    let receiptIdentity, runStartedAt;
+    const recoveryAdapter=recoveryContract(a.repository);
+    if (recoveryAdapter && (a.key===a.repository+':dev' || a.key===a.repository+':nightly')) {
+      try {
+        const attempt=await api.recoveryAttempt(a.repository,a.runId,run.run_attempt);
+        const expectedId=a.key.endsWith(':dev')?recoveryAdapter.devId:recoveryAdapter.nightlyId;
+        if (attempt?.id===run.id && attempt.workflow_id===expectedId && attempt.run_attempt===run.run_attempt &&
+            attempt.head_sha===a.sha && attempt.status==='completed' && attempt.conclusion===run.conclusion &&
+            attempt.updated_at===run.updated_at && Number.isFinite(Date.parse(attempt.run_started_at)) &&
+            Date.parse(attempt.run_started_at)<Date.parse(attempt.updated_at)) {
+          runStartedAt=attempt.run_started_at;
+          if (receipt.devReceipt===true && a.key===a.repository+':dev') {
+            const proof=await api.receiptIdentity(a.repository,a.runId,a.sha);
+            const again=await api.run(a.repository,a.runId);
+            const attemptAgain=await api.recoveryAttempt(a.repository,a.runId,run.run_attempt);
+            if (proof && proof.createdAt>Date.parse(runStartedAt) && proof.createdAt<=Date.parse(run.updated_at) &&
+                again.id===run.id && again.run_attempt===run.run_attempt && again.updated_at===run.updated_at &&
+                again.status==='completed' && again.conclusion==='success' &&
+                attemptAgain.id===attempt.id && attemptAgain.run_attempt===attempt.run_attempt &&
+                attemptAgain.updated_at===attempt.updated_at && attemptAgain.run_started_at===runStartedAt &&
+                attemptAgain.status==='completed' && attemptAgain.conclusion==='success') receiptIdentity=proof;
+          }
+        }
+      } catch { /* ordinary completion remains valid */ }
+    }
+    const observed=observeNow();
+    const runObservedAt=Number.isFinite(observed) && observed>=now &&
+      Date.parse(run.updated_at)<=observed ? observed : undefined;
     const canonicalProvenance=admittedTask?.trigger==='change' &&
       studioPanchaDev(a.repository,admittedTask.id) && a.key===a.repository+':dev'
       ? {admittedRepository:a.repository} : {};
-    state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, conclusion:run.conclusion,...receipt,...canonicalProvenance};
+    state.completed[a.key]={slot:a.slot, sha:a.sha, at:now, runId:a.runId, runAttempt:run.run_attempt, runUpdatedAt:run.updated_at,runStartedAt,runObservedAt, conclusion:run.conclusion,...receipt,...(receiptIdentity?{receiptIdentity}:{}),...canonicalProvenance};
     if (state.cooldowns) delete state.cooldowns[a.key];
     state.active=null;
     await save(state);
@@ -313,13 +452,15 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       const slot=t.trigger==='change'?sha:t.trigger==='daily'?String(day(now)):String(week(now));
       const last=completionFor(p,t,state);
       if (coolingDown(state,key,slot,now)) continue;
-      // A terminal real failure keeps the previous verified Nightly.
-      // Any new Dev during the same UTC daily slot does not reopen it.
-      // Confirmed no-runner/stale admission above leaves the slot due.
-      // Next UTC day the consumer pins the newest confirmed receipt and
-      // skips an already-promoted exact build without requesting a Mac.
-      if (t.trigger==='daily' && last && /^\d+$/.test(String(last.slot)) && Number(last.slot)>=Number(slot)) continue;
-      if (last?.slot===slot) {
+      // Preserve the previous verified Nightly. Only an explicitly enabled
+      // caller can receive one recovery grant for a real same-day failure,
+      // backed by a strictly newer exact green signed Dev receipt.
+      let recoveryDevReceipt=null;
+      if (t.trigger==='daily' && last && /^\d+$/.test(String(last.slot)) && Number(last.slot)>=Number(slot)) {
+        recoveryDevReceipt=await nightlyRecovery(p,t,sha,last,slot,state,api,now);
+        if (!recoveryDevReceipt) continue;
+      }
+      if (last?.slot===slot && !recoveryDevReceipt) {
         if (last.conclusion!=='failure' || t.trigger==='daily') continue;
         if (t.trigger==='change') {
           if (last.checked || !last.runId) continue;
@@ -356,7 +497,7 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       const due=t.trigger==='daily'?firstDay*86400000:(week(now)*7-3)*86400000;
       const late=t.trigger==='change'?0:now-Math.max(due,state.startedAt??now);
       const priority=t.trigger==='change'?1:late>=24*3600000?0:late>=12*3600000?1.5:3;
-      candidates.push({p,t,sha,key,slot,priority,age:last?.at||0});
+      candidates.push({p,t,sha,key,slot,priority:recoveryDevReceipt?1.1:priority,age:last?.at||0,recoveryDevReceipt});
     }
   }
   // A terminal stale check that yielded gets exactly one build grant
@@ -375,6 +516,11 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
       const {p,sha}=candidate;
       if (!await greenChange(p,sha,api) || await api.head(p.repository,p.branch)!==sha) continue;
     }
+    if (candidate.recoveryDevReceipt) {
+      const {p,t,sha,slot}=candidate;
+      if (await nightlyRecovery(p,t,sha,completionFor(p,t,state),slot,state,api,now)!==candidate.recoveryDevReceipt)
+        continue;
+    }
     next=candidate; break;
   }
   if (!next) return {status:'idle'};
@@ -382,9 +528,14 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
   const queueId=uuid();
   delete state.buildTurn;
   state.active={repository:p.repository,workflow:t.workflow,queueId,key,slot,sha,runAttempt:1,...(next.manual?{manual:next.manual}:{})};
+  if (next.recoveryDevReceipt) {
+    state.nightlyRecovery??={};
+    state.nightlyRecovery[key]=slot; // save before dispatch; never grant twice in the UTC slot
+    state.active.recoveryDevReceipt=next.recoveryDevReceipt;
+  }
   if (next.manual) state.manual=state.manual.filter(m=>m.id!==next.manual.id);
   await save(state);
-  const runId=await api.dispatch(p.repository,t.workflow,p.branch,{...t.inputs,...(next.manual?.version?{ios_app_store_version:next.manual.version}:{}),queue_id:queueId,expected_sha:sha});
+  const runId=await api.dispatch(p.repository,t.workflow,p.branch,{...t.inputs,...(next.manual?.version?{ios_app_store_version:next.manual.version}:{}),queue_id:queueId,expected_sha:sha,...(next.recoveryDevReceipt?{recovery_dev_receipt:next.recoveryDevReceipt}:{})});
   if (runId) { state.active.runId=runId; await save(state); }
   return {status:runId?'dispatched':'dispatch-uncertain',runId,queueId,repository:p.repository,task:t.id};
 }

@@ -8,6 +8,12 @@ inputs:
     description: Optional daily validation workflow; skip a build with a matching successful promotion receipt
     required: false
     default: ''
+  recovery-dev-receipt:
+    description: Optional exact immutable recovery receipt token (run, attempt, artifact ID, digest).
+    default: ''
+  recovery-expected-sha:
+    description: Exact admitted SHA, required in recovery mode.
+    default: ''
 outputs:
   sha:
     description: Exact source commit, empty when no confirmed receipt exists
@@ -18,6 +24,9 @@ outputs:
   build:
     description: Build number
     value: ${{ steps.pin.outputs.build }}
+  recovery-dev-receipt:
+    description: Verified exact recovery token; empty for ordinary pin.
+    value: ${{ steps.pin.outputs.recovery-dev-receipt }}
   run-id:
     description: Dev upload run ID
     value: ${{ steps.pin.outputs.run-id }}
@@ -30,5 +39,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         WORKFLOW: ${{ inputs.workflow }}
         VALIDATION_WORKFLOW: ${{ inputs.validation-workflow }}
+        RECOVERY_DEV_RECEIPT: ${{ inputs.recovery-dev-receipt }}
+        RECOVERY_EXPECTED_SHA: ${{ inputs.recovery-expected-sha }}
         SCRIPT: ${{ github.action_path }}/pin.sh
       run: bash "$SCRIPT"

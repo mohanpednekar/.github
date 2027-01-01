@@ -2,6 +2,9 @@
 set -euo pipefail
 [[ "$WORKFLOW" =~ ^[a-zA-Z0-9_.-]+\.ya?ml$ ]] || { echo "::error::Invalid Dev workflow filename"; exit 1; }
 repo="$GITHUB_REPOSITORY"
+if [[ -n "${RECOVERY_DEV_RECEIPT:-}" ]]; then
+  exec bash "$(dirname "$0")/pin-recovery.sh"
+fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # Results are sorted newest first by GitHub's workflow-run list. Only successful

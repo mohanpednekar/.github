@@ -1,4 +1,4 @@
-import { tick, drain, shouldRelay, devReceiptPresent, exactDevGreen, devEvidenceReader } from './controller.mjs';
+import { tick, drain, shouldRelay, devReceiptPresent, devReceiptIdentity, exactDevGreen, devEvidenceReader } from './controller.mjs';
 import { verifyRepositoryIdentity } from './project-contracts.mjs';
 import { assertControllerIdentity, readControlConfig, parseMigratedState, readFrozenPredecessor } from './studio-authority.mjs';
 import { nonNativePanchaReader } from './pancha-observed-head.mjs';
@@ -45,6 +45,12 @@ const api={
   },
   devReceipt: async(repo,id,sha)=>devReceiptPresent(
     await remote(runPath(repo,id)+'/artifacts?name=dev-receipt&per_page=100'),id,sha),
+  receiptIdentity: async(repo,id,sha)=>devReceiptIdentity(
+    await remote(runPath(repo,id)+'/artifacts?name=dev-receipt&per_page=100'),id,sha),
+  // Only this recovery API needs a complete exact attempt page; refuse a
+  // truncated result in the controller rather than blending latest attempts.
+  recoveryAttempt: (repo,id,attempt)=>remote(runPath(repo,id)+'/attempts/'+attempt),
+  recoveryJobs: (repo,id,attempt)=>remote(runPath(repo,id)+'/attempts/'+attempt+'/jobs?per_page=100'),
   jobs: async(repo,id)=>{
     const jobs=[];
     for(let page=1;;page++) {
@@ -122,7 +128,7 @@ async function manualWaiting() {
   }
   return false;
 }
-const result=await drain({step: manual=>tick({state,projects,api,save,manual,admitNew:drainOnly!=='true'}),
+const result=await drain({step: manual=>tick({state,projects,api,save,manual,admitNew:drainOnly!=='true',observeNow:Date.now}),
   manual, shouldYield: manualWaiting, watchIdle: true, report: status=>console.log(JSON.stringify(status))});
 if(result.status.endsWith('uncertain')) throw new Error('Admission state is uncertain; fail closed. Inspect the recorded request before attempting recovery.');
 // Hand over to the next controller run ourselves: cron alone has left the queue unattended for hours.

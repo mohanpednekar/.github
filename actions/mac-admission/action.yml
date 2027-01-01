@@ -7,10 +7,16 @@ inputs:
   expected-sha:
     description: Exact main commit selected for this workflow.
     required: true
+  recovery-dev-receipt:
+    description: Exact signed Dev receipt token from an optional same-day Nightly recovery grant.
+    default: ''
 outputs:
   attempt:
     description: Exact workflow attempt granted by the queue
     value: ${{ steps.grant.outputs.attempt }}
+  recovery-dev-receipt:
+    description: Exact recovery receipt token verified against the active immutable lease, empty for ordinary admission.
+    value: ${{ steps.grant.outputs.recovery-dev-receipt }}
 runs:
   using: composite
   steps:
@@ -22,7 +28,9 @@ runs:
       env:
         QUEUE_ID: ${{ inputs.queue-id }}
         EXPECTED_SHA: ${{ inputs.expected-sha }}
+        RECOVERY_DEV_RECEIPT: ${{ inputs.recovery-dev-receipt }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         node "${{ github.action_path }}/admission.mjs"
         echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        echo "recovery-dev-receipt=$RECOVERY_DEV_RECEIPT" >> "$GITHUB_OUTPUT"

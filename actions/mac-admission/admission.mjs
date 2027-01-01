@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { queueStatePath } from '../mac-queue/project-contracts.mjs';
+import { queueStatePath, recoveryContract, recoveryCallerContract } from '../mac-queue/project-contracts.mjs';
 
 // The state is public and immutable for an admitted run. Cross-owner
 // GitHub workflow tokens may lack access; only the one reviewed public
@@ -14,11 +14,17 @@ export async function readQueueState(repository, token, fetcher=fetch) {
   if (data.encoding && data.encoding!=='base64') throw new Error('Unexpected central admission encoding');
   return JSON.parse(Buffer.from(data.content,'base64').toString('utf8'));
 }
-export function admitted(state,{repository,workflow,queueId,sha,runId,runAttempt}) {
+export function admitted(state,{repository,workflow,queueId,sha,runId,runAttempt,recoveryDevReceipt}) {
   const a=state?.active;
   return Boolean(a && a.repository===repository && a.workflow===workflow &&
     a.queueId===queueId && a.sha===sha && String(a.runId)===String(runId) &&
-    Number(a.retryAttempt??a.runAttempt??1)===Number(runAttempt));
+    Number(a.retryAttempt??a.runAttempt??1)===Number(runAttempt) &&
+    (a.recoveryDevReceipt===undefined ? (recoveryDevReceipt??'')==='' :
+      recoveryContract(repository)?.nightlyWorkflow===workflow &&
+      a.key===repository+':nightly' && !a.manual &&
+      typeof a.recoveryDevReceipt==='string' &&
+      /^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*:[a-f0-9]{64}:[1-9][0-9]*$/.test(a.recoveryDevReceipt) &&
+      a.recoveryDevReceipt===recoveryDevReceipt));
 }
 export async function waitForAdmission({read,identity,attempts=18,sleep=ms=>new Promise(r=>setTimeout(r,ms))}) {
   if (!identity.queueId || !identity.sha || !identity.runId || !identity.runAttempt) throw new Error('Use the shared macOS queue to request this workflow');
@@ -37,9 +43,10 @@ export async function waitForAdmission({read,identity,attempts=18,sleep=ms=>new 
 if (process.argv[1] && import.meta.url===new URL('file:'+process.argv[1]).href) {
   const e=process.env;
   if(e.EXPECTED_SHA!==e.GITHUB_SHA) throw new Error('Branch changed during dispatch; retry newest commit through queue');
+  if(e.RECOVERY_DEV_RECEIPT) recoveryCallerContract(e,e.EXPECTED_SHA);
   const workflow=e.GITHUB_WORKFLOW_REF.split('/.github/workflows/')[1]?.split('@')[0];
   await waitForAdmission({
-    identity:{repository:e.GITHUB_REPOSITORY,workflow,queueId:e.QUEUE_ID,sha:e.GITHUB_SHA,runId:e.GITHUB_RUN_ID,runAttempt:e.GITHUB_RUN_ATTEMPT},
+    identity:{repository:e.GITHUB_REPOSITORY,workflow,queueId:e.QUEUE_ID,sha:e.GITHUB_SHA,runId:e.GITHUB_RUN_ID,runAttempt:e.GITHUB_RUN_ATTEMPT,recoveryDevReceipt:e.RECOVERY_DEV_RECEIPT??''},
     read:()=>readQueueState(e.GITHUB_REPOSITORY,e.GITHUB_TOKEN)
   });
   console.log('Exact run has central macOS admission.');
