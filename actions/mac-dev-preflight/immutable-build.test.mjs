@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 
 const workflow=await readFile(new URL('../../.github/workflows/ios-testflight.yml',import.meta.url),'utf8');
 const reviewed='c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56';
+const reviewedDevDistribution='77389caee6ce999e6ed66d3ecda765797bcffaf3';
 const reviewedPreflight='9587ffd2899832e44c7748935378b3fcc6372eb5';
 const reviewedCapture='bd27f30d33511adc856882166c5d1a576b46cbb1';
 function step(name){
@@ -33,7 +34,7 @@ function success(command,args,options={}){
 test('reusable workflow freezes first-party code through proof, upload and distribution',()=>{
   const refs=[...workflow.matchAll(/^\s*uses: mohanpednekar\/\.github\/actions\/([^@]+)@([^\s]+)$/gm)];
   assert.equal(refs.length,7);
-  assert.deepEqual(refs.map(r=>[r[1],r[2]]),[['mac-dev-preflight',reviewedPreflight],['wait-for-workflows',reviewed],['verify-ios-cloudkit',reviewed],['dev-upload-capture',reviewedCapture],['testflight-groups',reviewed],['testflight-groups',reviewed],['testflight-groups',reviewed]]);
+  assert.deepEqual(refs.map(r=>[r[1],r[2]]),[['mac-dev-preflight',reviewedPreflight],['wait-for-workflows',reviewed],['verify-ios-cloudkit',reviewed],['dev-upload-capture',reviewedCapture],['testflight-groups',reviewedDevDistribution],['testflight-groups',reviewedDevDistribution],['testflight-groups',reviewed]]);
   assert.match(workflow,/ref: \$\{\{ needs\.plan\.outputs\.sha \}\}/);
   assert.match(workflow,/source-sha: \$\{\{ steps\.transport\.outputs\.sha \}\}/);
   assert.match(workflow,/SOURCE_SHA: \$\{\{ needs\.upload\.outputs\.source-sha \}\}/);
