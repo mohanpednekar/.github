@@ -19,7 +19,7 @@ class Tests(unittest.TestCase):
     def test_good(self):
         verify_review([summary()],[],SHA)
         verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[],owner_branches=['human/feature'])
-        verify_files(pr(),[{'filename':'src/main.swift'}],[],['src/main.swift'])
+        verify_files(pr(),[{'filename':'src/main.swift','status':'modified'}],[],['src/main.swift'])
         verify_runs([{'total_count':1,'workflow_runs':[run()]}],{'id':42,'path':'.github/workflows/ci.yml'},pr(),REPO)
     def test_review_decisions(self):
         change={'id':1,'state':'CHANGES_REQUESTED','user':{'login':'reviewer'}}
@@ -38,7 +38,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(Hold): verify_pr(bad,REPO,'main',{'mohanpednekar'},['hold'],[],owner_branches=['human/feature'])
         with self.assertRaises(Hold): verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[],'b'*40,['human/feature'])
     def test_renamed_control_file(self):
-        for bad in [[],[{'filename':'src/file','previous_filename':'.github/workflows/ci.yml'}],[{'filename':'scripts/release.sh'}]]:
+        for bad in [[],[{'filename':'src/file','status':'renamed','previous_filename':'.github/workflows/ci.yml'}],[{'filename':'scripts/release.sh','status':'added'}]]:
             with self.assertRaises(Hold): verify_files(pr(),bad,[],['src/file','.github/workflows/ci.yml','scripts/release.sh'])
     def test_missing_provider_pr_association(self):
         wf={'id':42,'path':'.github/workflows/ci.yml'}
@@ -122,17 +122,50 @@ class IndependentTests(unittest.TestCase):
         with self.assertRaises(Hold): verify_owner_branch('source/feature',['human/feature'])
     def test_control_path_fence(self):
         for name in ['package.json','mobile/package.json','yarn.lock','ios/App.xcodeproj/project.pbxproj','ios/App.entitlements','ios/project.yml','fastlane/Fastfile','build.gradle','settings.gradle.kts','android/app/build.gradle','android/app/src/main/AndroidManifest.xml','android/gradlew','Gemfile.lock','release-features.json','solo-web/publish-production.sh','solo-web/build.sh','web/pack-wasm.mjs','web/build-offline-shell.mjs','ios/App/ci_scripts/prebuild','android/tools/build.py','android/gradle.properties','android/capacitor.settings.gradle','android/variables.gradle','src/AGENTS.md','src/CLAUDE.md','src/tools/a.py','src/scripts/build.mjs']:
-            for files in [[{'filename':name}],[{'filename':'src/ordinary','previous_filename':name}]]:
+            for files in [[{'filename':name,'status':'modified'}],[{'filename':'src/ordinary','status':'renamed','previous_filename':name}]]:
                 with self.subTest(name=name),self.assertRaises(Hold): verify_files(pr(),files,[],[name,'src/ordinary'])
 
     def test_exact_source_allowlist(self):
-        files=[{'filename':'src/main.swift'}]
+        files=[{'filename':'src/main.swift','status':'modified'}]
         for paths in [[],['src/*.swift'],['src/other.swift'],['src/main.swift','src/main.swift'],['src/../main.swift'],['/src/main.swift']]:
             with self.subTest(paths=paths),self.assertRaises(Hold): verify_files(pr(),files,[],paths)
         verify_files(pr(),files,[],['src/main.swift'])
-        renamed=[{'filename':'src/main.swift','previous_filename':'src/previous.swift'}]
+        renamed=[{'filename':'src/main.swift','status':'renamed','previous_filename':'src/previous.swift'}]
         with self.assertRaises(Hold): verify_files(pr(),renamed,[],['src/main.swift'])
         with self.assertRaises(Hold): verify_files(pr(),renamed,[],['src/previous.swift'])
         verify_files(pr(),renamed,[],['src/main.swift','src/previous.swift'])
         with self.assertRaises(Hold): verify_files(pr(),files,['src/main.swift'],['src/main.swift'])
+    def test_provider_status_and_filename_validation(self):
+        current='src/main.swift'; previous='src/previous.swift'; allowed=[current,previous,'src/other.swift']
+        for status in ['added','removed','modified']:
+            verify_files(pr(),[{'filename':current,'status':status}],[],allowed)
+        for status in ['renamed','copied']:
+            verify_files(pr(),[{'filename':current,'status':status,'previous_filename':previous}],[],allowed)
+            for missing in [None,'','/src/previous.swift','src/../previous.swift','src//previous.swift',current,123]:
+                with self.subTest(status=status,missing=missing),self.assertRaises(Hold):
+                    verify_files(pr(),[{'filename':current,'status':status,'previous_filename':missing}],[],allowed)
+            with self.assertRaises(Hold):
+                verify_files(pr(),[{'filename':current,'status':status}],[],allowed)
+            with self.assertRaises(Hold):
+                verify_files(pr(),[{'filename':current,'status':status,'previous_filename':previous}],[],[current])
+        for invalid in [None,{},'',123,'/src/main.swift','src/../main.swift','src//main.swift','src/*']:
+            with self.subTest(invalid=invalid),self.assertRaises(Hold):
+                verify_files(pr(),[{'filename':invalid,'status':'modified'}],[],allowed)
+        for status in [None,'','future','changed','unchanged',123,{}]:
+            with self.subTest(status=status),self.assertRaises(Hold):
+                verify_files(pr(),[{'filename':current,'status':status}],[],allowed)
+        for malformed in [None,{'filename':current},{'status':'modified'},{'filename':current,'status':'modified','previous_filename':None},
+            {'filename':current,'status':'added','previous_filename':previous}]:
+            with self.subTest(malformed=malformed),self.assertRaises(Hold):
+                verify_files(pr(),[malformed],[],allowed)
+        for malformed_count in [None,True,'1',0,2]:
+            with self.subTest(malformed_count=malformed_count),self.assertRaises(Hold):
+                verify_files(dict(pr(),changed_files=malformed_count),[{'filename':current,'status':'modified'}],[],allowed)
+        for ambiguous in [
+            [{'filename':current,'status':'modified'},{'filename':current,'status':'modified'}],
+            [{'filename':current,'status':'renamed','previous_filename':previous},{'filename':previous,'status':'removed'}],
+            [{'filename':current,'status':'copied','previous_filename':previous},{'filename':'src/other.swift','status':'copied','previous_filename':previous}]
+        ]:
+            with self.subTest(ambiguous=ambiguous),self.assertRaises(Hold):
+                verify_files(dict(pr(),changed_files=2),ambiguous,[],allowed)
 if __name__=='__main__': unittest.main()

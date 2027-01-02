@@ -277,17 +277,40 @@ jobs:
               verify_owner_branch(pr['head']['ref'],owner_branches)
               require(not set(x['name'].lower() for x in pr['labels']) & set(holds),'hold label')
               require(pr.get('mergeable') is True and pr.get('mergeable_state') in ('clean','has_hooks'),'mergeability not clean')
+          def exact_source_path(path):
+              return (isinstance(path,str) and bool(re.fullmatch(r'[A-Za-z0-9._/-]{1,300}',path))
+                  and not path.startswith('/') and all(part not in ('','.','..') for part in path.split('/')))
           def verify_files(pr,files,patterns,allowed_paths=()):
-              require(allowed_paths and len(allowed_paths)==len(set(allowed_paths)) and all(
-                  re.fullmatch(r'[A-Za-z0-9._/-]{1,300}',path) and not path.startswith('/') and
-                  all(part not in ('','.','..') for part in path.split('/')) for path in allowed_paths),
+              require(isinstance(allowed_paths,(list,tuple)) and allowed_paths and
+                  all(exact_source_path(path) for path in allowed_paths) and len(allowed_paths)==len(set(allowed_paths)),
                   'exact non-control source paths unconfigured or malformed')
-              require(len(files)==pr['changed_files'] and len({x['filename'] for x in files})==len(files) and len(files)<3000,'incomplete/ambiguous changed file list')
+              require(isinstance(files,list) and type(pr.get('changed_files')) is int and
+                  0<pr['changed_files']==len(files)<3000,'incomplete/ambiguous changed file list')
+              current_paths=set(); previous_paths=set()
               for x in files:
-                  for path in [x['filename'],x.get('previous_filename')]:
-                      if path:
-                          require(not any(fnmatch.fnmatchcase(path,p) for p in MANDATORY_PATHS+patterns),'workflow-control or excluded path')
-                          require(path in allowed_paths,'path is not an explicitly reviewed non-control source file')
+                  require(isinstance(x,dict) and exact_source_path(x.get('filename')),
+                      'missing or malformed changed filename')
+                  path=x['filename']
+                  require(path not in current_paths,'duplicate changed filename')
+                  current_paths.add(path)
+                  status=x.get('status')
+                  # Admit only explicit ordinary GitHub changes. Generic changed/unchanged
+                  # or future unknown statuses are not sufficiently specific.
+                  require(isinstance(status,str) and status in ('added','removed','modified','renamed','copied'),
+                      'unsupported or missing changed file status')
+                  paths=[path]
+                  if status in ('renamed','copied'):
+                      previous=x.get('previous_filename')
+                      require(exact_source_path(previous) and previous!=path and previous not in previous_paths,
+                          'missing, malformed or ambiguous previous filename')
+                      previous_paths.add(previous)
+                      paths.append(previous)
+                  else:
+                      require('previous_filename' not in x,'unexpected previous filename for ordinary change')
+                  for path in paths:
+                      require(not any(fnmatch.fnmatchcase(path,p) for p in MANDATORY_PATHS+patterns),'workflow-control or excluded path')
+                      require(path in allowed_paths,'path is not an explicitly reviewed non-control source file')
+              require(not current_paths & previous_paths,'overlapping current and previous filenames')
           def associated_prs(repo,sha):
               return list_paginated(f'repos/{repo}/commits/{sha}/pulls?per_page=100')
           def exact_association(p,pr,repo):
