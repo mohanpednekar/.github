@@ -19,7 +19,7 @@ class Tests(unittest.TestCase):
     def test_good(self):
         verify_review([summary()],[],SHA)
         verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[],owner_branches=['human/feature'])
-        verify_files(pr(),[{'filename':'src/main.swift'}],[])
+        verify_files(pr(),[{'filename':'src/main.swift'}],[],['src/main.swift'])
         verify_runs([{'total_count':1,'workflow_runs':[run()]}],{'id':42,'path':'.github/workflows/ci.yml'},pr(),REPO)
     def test_review_decisions(self):
         change={'id':1,'state':'CHANGES_REQUESTED','user':{'login':'reviewer'}}
@@ -39,7 +39,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(Hold): verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[],'b'*40,['human/feature'])
     def test_renamed_control_file(self):
         for bad in [[],[{'filename':'src/file','previous_filename':'.github/workflows/ci.yml'}],[{'filename':'scripts/release.sh'}]]:
-            with self.assertRaises(Hold): verify_files(pr(),bad,[])
+            with self.assertRaises(Hold): verify_files(pr(),bad,[],['src/file','.github/workflows/ci.yml','scripts/release.sh'])
     def test_missing_provider_pr_association(self):
         wf={'id':42,'path':'.github/workflows/ci.yml'}
         no_pr=dict(run(),pull_requests=[])
@@ -88,15 +88,51 @@ class IndependentTests(unittest.TestCase):
             marker(body=f'<!-- adversarial-review sha={SHA} verdict=APPROVE -->\nquoted text')
         ]:
             with self.subTest(bad=bad),self.assertRaises(Hold): self.fence([bad])
-        self.fence([marker(),marker(body=f'<!-- adversarial-review sha={"b"*40} verdict=INVALID -->',author=OWNER)])
+        for body in [
+            f'<!-- adversarial-review sha={"b"*40} verdict=INVALID -->',
+            f'<!-- adversarial-review sha={"b"*40}garbage verdict=BLOCK -->',
+            f'<!-- adversarial-review sha={"b"*40} sha={SHA[:10]} verdict=BLOCK -->',
+            f'<!-- adversarial-review sha={"b"*40} sha={"b"*40} verdict=BLOCK -->',
+            f'<!-- adversarial-review sha={"b"*40} verdict=BLOCK -->\n<!-- adversarial-review sha={SHA[:10]} verdict=BLOCK -->'
+        ]:
+            with self.subTest(body=body),self.assertRaises(Hold): self.fence([marker(),marker(body=body,author=OWNER)])
+        self.fence([marker(),marker('BLOCK','b'*40,OWNER),marker('NEEDS_CHANGES','c'*40,OWNER)])
+    def test_graphql_actor_fragments(self):
+        # Assert the actual generated query; Actor is not Node, but User and Bot are.
+        calls=[]
+        def fake_api(endpoint,*args):
+            calls.append((endpoint,args))
+            return {'data':{'repository':{'pullRequest':{'comments':{'pageInfo':{'hasNextPage':False},'nodes':[marker()]}}}}}
+        original=ns['api']
+        try:
+            ns['api']=fake_api
+            self.assertEqual(independent_comments(REPO,1),[marker()])
+        finally:
+            ns['api']=original
+        self.assertEqual(calls[0][0],'graphql')
+        query=next(a[len('query='):] for a in calls[0][1] if a.startswith('query='))
+        self.assertIn('author{__typename login ... on User{id} ... on Bot{id}}',query)
+        self.assertIn('editor{__typename login}',query)
+        self.assertNotIn('author{__typename id',query)
+        self.assertIn('createdAt lastEditedAt body',query)
     def test_exact_owner_refs(self):
         for refs in [[],['human/*'],['human/other'],['human/feature','human/feature'],['source/feature'],['human/feature/'],['human/../feature']]:
             with self.subTest(refs=refs),self.assertRaises(Hold): verify_owner_branch('human/feature',refs)
         verify_owner_branch('human/feature',['human/feature'])
         with self.assertRaises(Hold): verify_owner_branch('source/feature',['human/feature'])
     def test_control_path_fence(self):
-        for name in ['package.json','mobile/package.json','yarn.lock','ios/App.xcodeproj/project.pbxproj','ios/App.entitlements','ios/project.yml','fastlane/Fastfile','build.gradle','settings.gradle.kts','android/app/build.gradle','android/app/src/main/AndroidManifest.xml','android/gradlew','Gemfile.lock','release-features.json']:
+        for name in ['package.json','mobile/package.json','yarn.lock','ios/App.xcodeproj/project.pbxproj','ios/App.entitlements','ios/project.yml','fastlane/Fastfile','build.gradle','settings.gradle.kts','android/app/build.gradle','android/app/src/main/AndroidManifest.xml','android/gradlew','Gemfile.lock','release-features.json','solo-web/publish-production.sh','solo-web/build.sh','web/pack-wasm.mjs','web/build-offline-shell.mjs','ios/App/ci_scripts/prebuild','android/tools/build.py','android/gradle.properties','android/capacitor.settings.gradle','android/variables.gradle','src/AGENTS.md','src/CLAUDE.md','src/tools/a.py','src/scripts/build.mjs']:
             for files in [[{'filename':name}],[{'filename':'src/ordinary','previous_filename':name}]]:
-                with self.subTest(name=name),self.assertRaises(Hold): verify_files(pr(),files,[])
+                with self.subTest(name=name),self.assertRaises(Hold): verify_files(pr(),files,[],[name,'src/ordinary'])
 
+    def test_exact_source_allowlist(self):
+        files=[{'filename':'src/main.swift'}]
+        for paths in [[],['src/*.swift'],['src/other.swift'],['src/main.swift','src/main.swift'],['src/../main.swift'],['/src/main.swift']]:
+            with self.subTest(paths=paths),self.assertRaises(Hold): verify_files(pr(),files,[],paths)
+        verify_files(pr(),files,[],['src/main.swift'])
+        renamed=[{'filename':'src/main.swift','previous_filename':'src/previous.swift'}]
+        with self.assertRaises(Hold): verify_files(pr(),renamed,[],['src/main.swift'])
+        with self.assertRaises(Hold): verify_files(pr(),renamed,[],['src/previous.swift'])
+        verify_files(pr(),renamed,[],['src/main.swift','src/previous.swift'])
+        with self.assertRaises(Hold): verify_files(pr(),files,['src/main.swift'],['src/main.swift'])
 if __name__=='__main__': unittest.main()

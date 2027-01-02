@@ -28,18 +28,18 @@ on:
         type: string
         default: hold
       owner-branches:
-      description: Explicit owner-reviewed exact human branch refs (comma-separated; empty defers all)
-      type: string
-      default: ''
-    independent-reviewer-login:
-      description: Explicit owner-approved independent reviewer GitHub login, distinct from author and Codex
-      type: string
-      default: ''
-    independent-reviewer-node-id:
-      description: Verified stable GraphQL actor node ID of that same independent reviewer
-      type: string
-      default: ''
-    exclude-branches:
+        description: Explicit owner-reviewed exact human branch refs (comma-separated; empty defers all)
+        type: string
+        default: ''
+      independent-reviewer-login:
+        description: Explicit owner-approved independent reviewer GitHub login, distinct from author and Codex
+        type: string
+        default: ''
+      independent-reviewer-node-id:
+        description: Verified stable GraphQL actor node ID of that same independent reviewer
+        type: string
+        default: ''
+      exclude-branches:
         description: Comma-separated head-branch patterns (shell globs) that never get auto-merge
         type: string
         default: ''
@@ -47,6 +47,10 @@ on:
         description: >-
           Comma-separated file patterns (shell globs, where * also matches /); a PR changing any
           matching file never gets auto-merge, for example .github/workflows/*
+        type: string
+        default: ''
+      allowed-source-paths:
+        description: Explicit owner-reviewed exact repository-relative non-control file paths (comma-separated; empty defers all)
         type: string
         default: ''
       app-enabled:
@@ -129,6 +133,7 @@ jobs:
           REVIEWER_NODE_ID: ${{ inputs.independent-reviewer-node-id }}
           EXCLUDE_BRANCHES: ${{ inputs.exclude-branches }}
           EXCLUDE_PATHS: ${{ inputs.exclude-paths }}
+          ALLOWED_SOURCE_PATHS: ${{ inputs.allowed-source-paths }}
           EXECUTE: ${{ inputs.execute }}
         run: |
           python3 - <<'PYTHON'
@@ -174,7 +179,6 @@ jobs:
                   require(thread.get('isResolved') is True, 'unresolved review thread')
           MARKER_START=re.compile(r'<!--\s*adversarial-review\b',re.I)
           MARKER=re.compile(r'<!--\s*adversarial-review\s+sha=([0-9a-f]{40})\s+verdict=(APPROVE|NEEDS_CHANGES|BLOCK)\s*-->',re.I)
-          MARKER_SHA=re.compile(r'\bsha=([0-9a-f]{40})(?![0-9a-f])',re.I)
           def reviewer_identity(login,node_id,owner):
               login=login.strip().lower()
               node_id=node_id.strip()
@@ -185,8 +189,8 @@ jobs:
                   login not in ('chatgpt-codex-connector','chatgpt-codex-connector[bot]'), 'independent reviewer cannot be the author or Codex')
               return login,node_id
           def marker_fragments(body,sha):
-              # Only exact head evidence is relevant; a well-formed or explicitly stale
-              # marker can never keep the new head held. Unknown/malformed head fails closed.
+              # A well-formed exact stale marker cannot hold a new head.
+              # Any malformed marker is ambiguous and fails closed, even if it includes a stale SHA.
               starts=list(MARKER_START.finditer(body))
               current=[]
               for i,start in enumerate(starts):
@@ -197,8 +201,6 @@ jobs:
                   if match:
                       if match[1].lower()==sha: current.append((start.start(),end+3,match[2].upper()))
                       continue
-                  heads={m.group(1).lower() for m in MARKER_SHA.finditer(fragment)}
-                  if len(heads)==1 and sha not in heads: continue
                   raise Hold('ambiguous or malformed current-head adversarial marker')
               return current
           def verify_independent_review(comments,sha,owner,login,node_id):
@@ -245,12 +247,17 @@ jobs:
                   require(cursor and cursor not in seen,'invalid review pagination cursor')
                   seen.add(cursor)
               raise Hold('review pagination limit exceeded')
+          def independent_comments(repo,n):
+              # Actor exposes login, not Node.id; select id only on concrete types.
+              return nodes(repo,n,'comments','id author{__typename login ... on User{id} ... on Bot{id}} editor{__typename login} createdAt lastEditedAt body')
           MANDATORY_PATHS=['.github/**','.claude/**','.codex/**','.agents/**','AGENTS.md','CLAUDE.md','CODEOWNERS','docs/CODEOWNERS','scripts/**','tools/**','ci/**',
               'package.json','**/package.json','yarn.lock','**/yarn.lock','package-lock.json','**/package-lock.json','pnpm-lock.yaml','**/pnpm-lock.yaml',
               '.npmrc','**/.npmrc','.yarnrc*','**/.yarnrc*','Gemfile*','**/Gemfile*','fastlane/**','**/fastlane/**','release-features.json','**/release-features.json',
               'capacitor.config.*','vite.config.*','viteConfigFactory.*','playwright.config.*','tsconfig*.json','**/setupTests.*','**/vitest.config.*','vitest.config.*',
               'Package.swift','**/Package.swift','Package.resolved','**/Package.resolved','ios/project*.yml','**/*.xcodeproj/**','*.entitlements','**/*.entitlements','*.xcconfig','**/*.xcconfig',
-              'build.gradle*','**/build.gradle*','settings.gradle*','**/settings.gradle*','gradle/**','**/gradle/**','gradlew*','**/gradlew*','AndroidManifest.xml','**/AndroidManifest.xml','Info.plist','**/Info.plist','Makefile','**/Makefile']
+              'build.gradle*','**/build.gradle*','settings.gradle*','**/settings.gradle*','gradle/**','**/gradle/**','gradlew*','**/gradlew*','AndroidManifest.xml','**/AndroidManifest.xml','Info.plist','**/Info.plist','Makefile','**/Makefile',
+              '**/AGENTS.md','**/CLAUDE.md','**/CODEOWNERS','**/.github/**','**/.claude/**','**/.codex/**','**/.agents/**','**/scripts/**','**/tools/**','**/ci/**','ci_scripts/**','**/ci_scripts/**',
+              'solo-web/publish-production.sh','solo-web/build.sh','web/pack-wasm.mjs','web/build-offline-shell.mjs','android/gradle.properties','android/capacitor.settings.gradle','android/variables.gradle','**/gradle.properties','**/capacitor.settings.gradle','**/variables.gradle','*.sh','**/*.sh']
           MANDATORY_BRANCHES=['codex/*','dot/*','claude/*','cursor/*','devin/*','dependabot/*','renovate/*','revert-deploy/*','release/*','chore/graphify-upgrade-*','copilot/*']
           def verify_owner_branch(branch,owner_branches):
               require(owner_branches and len(owner_branches)==len(set(owner_branches)) and all(
@@ -270,11 +277,17 @@ jobs:
               verify_owner_branch(pr['head']['ref'],owner_branches)
               require(not set(x['name'].lower() for x in pr['labels']) & set(holds),'hold label')
               require(pr.get('mergeable') is True and pr.get('mergeable_state') in ('clean','has_hooks'),'mergeability not clean')
-          def verify_files(pr,files,patterns):
+          def verify_files(pr,files,patterns,allowed_paths=()):
+              require(allowed_paths and len(allowed_paths)==len(set(allowed_paths)) and all(
+                  re.fullmatch(r'[A-Za-z0-9._/-]{1,300}',path) and not path.startswith('/') and
+                  all(part not in ('','.','..') for part in path.split('/')) for path in allowed_paths),
+                  'exact non-control source paths unconfigured or malformed')
               require(len(files)==pr['changed_files'] and len({x['filename'] for x in files})==len(files) and len(files)<3000,'incomplete/ambiguous changed file list')
               for x in files:
                   for path in [x['filename'],x.get('previous_filename')]:
-                      if path: require(not any(fnmatch.fnmatchcase(path,p) for p in MANDATORY_PATHS+patterns),'workflow-control or excluded path')
+                      if path:
+                          require(not any(fnmatch.fnmatchcase(path,p) for p in MANDATORY_PATHS+patterns),'workflow-control or excluded path')
+                          require(path in allowed_paths,'path is not an explicitly reviewed non-control source file')
           def associated_prs(repo,sha):
               return list_paginated(f'repos/{repo}/commits/{sha}/pulls?per_page=100')
           def exact_association(p,pr,repo):
@@ -314,7 +327,7 @@ jobs:
               authors=set(x.lower() for x in split('AUTHORS')); require(authors=={'mohanpednekar'},'unapproved author list')
               holds=set(x.lower() for x in split('HOLD')) | {'hold','do-not-merge','wip'}
               method=os.environ['METHOD']; require(method==('merge' if repo.endswith('/tens') else 'squash'),'unapproved merge method')
-              branch_globs=split('EXCLUDE_BRANCHES'); patterns=split('EXCLUDE_PATHS')
+              branch_globs=split('EXCLUDE_BRANCHES'); patterns=split('EXCLUDE_PATHS'); allowed_paths=split('ALLOWED_SOURCE_PATHS')
               owner_branches=split('OWNER_BRANCHES')
               reviewer_login=os.environ['REVIEWER_LOGIN']; reviewer_node_id=os.environ['REVIEWER_NODE_ID']
               trigger=json.loads(os.environ['RUN'])
@@ -342,12 +355,12 @@ jobs:
                       pr=get_pr(repo,n); sha=pr['head']['sha']
                       verify_pr(pr,repo,default,authors,holds,branch_globs,trigger['head_sha'] if trigger['name']!='Cross review' else None,owner_branches)
                       files=list_paginated(f'repos/{repo}/pulls/{n}/files?per_page=100')
-                      verify_files(pr,files,patterns)
+                      verify_files(pr,files,patterns,allowed_paths)
                       endpoint=f'repos/{repo}/actions/workflows/{workflow["id"]}/runs?'+urlencode({'head_sha':sha,'event':'pull_request','per_page':100})
                       verify_runs(api(endpoint,paginate=True),workflow,pr,repo,associated_prs(repo,sha))
                       def review():
                           verify_review_decisions(list_paginated(f'repos/{repo}/pulls/{n}/reviews?per_page=100'))
-                          comments=nodes(repo,n,'comments','id author{__typename id login} editor{__typename id login} createdAt lastEditedAt body')
+                          comments=independent_comments(repo,n)
                           verify_review(comments,nodes(repo,n,'reviewThreads','isResolved comments(first:1){nodes{author{__typename login} editor{__typename login}}}'),sha)
                           verify_independent_review(comments,sha,pr['user'],reviewer_login,reviewer_node_id)
                       review()

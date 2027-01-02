@@ -38,11 +38,41 @@ test('compatibility probe never reaches merge job and mints only narrowed read t
 });
 
 test('regular policy requires explicit owner branch and distinct independent review',()=>{
-  for (const input of ['owner-branches','independent-reviewer-login','independent-reviewer-node-id']) {
+  for (const input of ['owner-branches','independent-reviewer-login','independent-reviewer-node-id','allowed-source-paths']) {
     assert.match(source,new RegExp(input+":\\n[\\s\\S]*?default: ''"));
   }
   const regular=source.split('\n  compatibility-probe:\n')[0];
   assert.match(regular,/verify_owner_branch\(pr\['head'\]\['ref'\],owner_branches\)/);
   assert.match(regular,/verify_independent_review\(comments,sha,pr\['user'\],reviewer_login,reviewer_node_id\)/);
   assert.match(regular,/lastEditedAt body/);
+  assert.match(regular,/verify_files\(pr,files,patterns,allowed_paths\)/);
+});
+
+test('workflow_call inputs are parsed as exact, correctly nested YAML mappings',()=>{
+  const file=new URL('../../.github/workflows/auto-merge-oidc.yml',import.meta.url).pathname;
+  // The local fixture has PyYAML; the repository CI already uses Ruby/Psych.
+  // Only an unavailable parser triggers the fallback, never a parse error.
+  let parsed=spawnSync('python3',['-c','import json, sys, yaml; doc=yaml.safe_load(open(sys.argv[1])); print(json.dumps(doc.get("on",doc.get(True))))',file],{encoding:'utf8'});
+  if (parsed.status!==0 && /No module named ['"]yaml['"]/.test(parsed.stderr||'')) {
+    parsed=spawnSync('ruby',['-ryaml','-rjson','-e','doc=YAML.load_file(ARGV[0]); puts JSON.generate(doc["on"] || doc[true])',file],{encoding:'utf8'});
+  }
+  assert.equal(parsed.status,0,parsed.stdout+(parsed.stderr||'')+String(parsed.error||''));
+  const workflowCall=JSON.parse(parsed.stdout).workflow_call;
+  const expected={
+    authors:['string',''], 'merge-method':['string','squash'],'hold-label':['string','hold'],
+    'owner-branches':['string',''],'independent-reviewer-login':['string',''],
+    'independent-reviewer-node-id':['string',''],'exclude-branches':['string',''],
+    'exclude-paths':['string',''],'allowed-source-paths':['string',''],'app-enabled':['boolean',false],execute:['boolean',false],
+    'compatibility-probe':['boolean',false],'probe-pr':['string',''],
+    'probe-head-sha':['string',''],'probe-ci-run-id':['string',''],'app-client-id':['string','']
+  };
+  assert.deepEqual(Object.keys(workflowCall),['inputs']);
+  assert.deepEqual(Object.keys(workflowCall.inputs).sort(),Object.keys(expected).sort());
+  for (const [name,[type,defaultValue]] of Object.entries(expected)) {
+    const input=workflowCall.inputs[name];
+    assert.deepEqual(Object.keys(input).sort(),['default','description','type']);
+    assert.equal(typeof input.description,'string');
+    assert.equal(input.type,type);
+    assert.equal(input.default,defaultValue);
+  }
 });
