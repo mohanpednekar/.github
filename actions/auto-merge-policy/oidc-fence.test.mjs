@@ -36,3 +36,13 @@ test('compatibility probe never reaches merge job and mints only narrowed read t
   const tests=spawnSync('python3',[new URL('./test_read_probe.py',import.meta.url).pathname],{encoding:'utf8'});
   assert.equal(tests.status,0,tests.stdout+tests.stderr);
 });
+
+test('regular policy requires explicit owner branch and distinct independent review',()=>{
+  for (const input of ['owner-branches','independent-reviewer-login','independent-reviewer-node-id']) {
+    assert.match(source,new RegExp(input+":\\n[\\s\\S]*?default: ''"));
+  }
+  const regular=source.split('\n  compatibility-probe:\n')[0];
+  assert.match(regular,/verify_owner_branch\(pr\['head'\]\['ref'\],owner_branches\)/);
+  assert.match(regular,/verify_independent_review\(comments,sha,pr\['user'\],reviewer_login,reviewer_node_id\)/);
+  assert.match(regular,/lastEditedAt body/);
+});

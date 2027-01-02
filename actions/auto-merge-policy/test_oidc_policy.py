@@ -12,13 +12,13 @@ def summary(**overrides):
     state.update(overrides)
     return {'author':BOT,'editor':None,'createdAt':'2026-12-31T00:00:00Z','body':'<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 '+json.dumps({'code_review':state})+' -->'}
 def pr():
-    return {'number':1,'state':'open','draft':False,'user':{'login':'mohanpednekar'},'base':{'repo':{'full_name':REPO},'ref':'main','sha':'b'*40},'head':{'repo':{'full_name':REPO},'ref':'human/feature','sha':SHA},'auto_merge':None,'labels':[],'mergeable':True,'mergeable_state':'clean','changed_files':1}
+    return {'number':1,'state':'open','draft':False,'user':{'login':'mohanpednekar','node_id':'U_owner'},'base':{'repo':{'full_name':REPO},'ref':'main','sha':'b'*40},'head':{'repo':{'full_name':REPO},'ref':'human/feature','sha':SHA},'auto_merge':None,'labels':[],'mergeable':True,'mergeable_state':'clean','changed_files':1}
 def run():
     return {'id':1,'workflow_id':42,'path':'.github/workflows/ci.yml','event':'pull_request','head_sha':SHA,'head_branch':'human/feature','head_repository':{'full_name':REPO},'repository':{'full_name':REPO},'created_at':'2026-12-31T00:00:00Z','run_attempt':1,'status':'completed','conclusion':'success','pull_requests':[{'number':1,'head':{'sha':SHA},'base':{'ref':'main'}}]}
 class Tests(unittest.TestCase):
     def test_good(self):
         verify_review([summary()],[],SHA)
-        verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[])
+        verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[],owner_branches=['human/feature'])
         verify_files(pr(),[{'filename':'src/main.swift'}],[])
         verify_runs([{'total_count':1,'workflow_runs':[run()]}],{'id':42,'path':'.github/workflows/ci.yml'},pr(),REPO)
     def test_review_decisions(self):
@@ -35,8 +35,8 @@ class Tests(unittest.TestCase):
             with self.assertRaises(Hold): verify_review([summary()],[bad],SHA)
     def test_pr_failures(self):
         for bad in [dict(pr(),draft=True),dict(pr(),auto_merge={}),dict(pr(),labels=[{'name':'HOLD'}]),dict(pr(),mergeable=None),dict(pr(),head={'repo':{'full_name':REPO},'sha':SHA,'ref':'claude/foo'}),dict(pr(),base={'repo':{'full_name':REPO},'ref':'develop'}),dict(pr(),head={'repo':{'full_name':'fork/puzzall'}})]:
-            with self.assertRaises(Hold): verify_pr(bad,REPO,'main',{'mohanpednekar'},['hold'],[])
-        with self.assertRaises(Hold): verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[],'b'*40)
+            with self.assertRaises(Hold): verify_pr(bad,REPO,'main',{'mohanpednekar'},['hold'],[],owner_branches=['human/feature'])
+        with self.assertRaises(Hold): verify_pr(pr(),REPO,'main',{'mohanpednekar'},['hold'],[],'b'*40,['human/feature'])
     def test_renamed_control_file(self):
         for bad in [[],[{'filename':'src/file','previous_filename':'.github/workflows/ci.yml'}],[{'filename':'scripts/release.sh'}]]:
             with self.assertRaises(Hold): verify_files(pr(),bad,[])
@@ -56,4 +56,47 @@ class Tests(unittest.TestCase):
         with self.assertRaises(Hold): verify_runs([{'total_count':2,'workflow_runs':[run()]}],wf,pr(),REPO)
         later=dict(run(),id=2,created_at='2026-12-31T01:00:00Z',status='in_progress',conclusion=None)
         with self.assertRaises(Hold): verify_runs([{'total_count':2,'workflow_runs':[run()]},{'total_count':2,'workflow_runs':[later]}],wf,pr(),REPO)
+
+TRUSTED={'__typename':'Bot','login':'independent-review[bot]','id':'BOT_independent'}
+OWNER={'__typename':'User','login':'mohanpednekar','id':'U_owner'}
+def marker(verdict='APPROVE',sha=SHA,author=TRUSTED,**overrides):
+    return dict({'id':'comment1','author':author,'editor':None,'lastEditedAt':None,'body':f'Independent assessment\n<!-- adversarial-review sha={sha} verdict={verdict} -->'},**overrides)
+class IndependentTests(unittest.TestCase):
+    def fence(self,comments,login=TRUSTED['login'],node_id=TRUSTED['id']):
+        verify_independent_review(comments,SHA,pr()['user'],login,node_id)
+    def test_valid_independent_and_stale_review(self):
+        self.fence([summary(),marker(),marker('BLOCK','b'*40,OWNER),marker(author=OWNER)])
+    def test_missing_and_spoofed_review(self):
+        for bad in [[],[marker(author=OWNER)],[marker(author=dict(TRUSTED,id='BOT_other'))],[marker(author=dict(TRUSTED,login='other'))],[marker(author=BOT)],[marker(),marker(id='comment2')]]:
+            with self.subTest(bad=bad),self.assertRaises(Hold): self.fence(bad)
+    def test_unconfigured_and_nonindependent_identity(self):
+        for login,node in [('', ''),('mohanpednekar','U_other'),('independent-review[bot]','U_owner'),('chatgpt-codex-connector[bot]','U_codex')]:
+            with self.subTest(login=login),self.assertRaises(Hold): self.fence([marker()],login,node)
+    def test_negative_current_head(self):
+        for verdict in ['BLOCK','NEEDS_CHANGES']:
+            for actor in [OWNER,TRUSTED]:
+                with self.assertRaises(Hold): self.fence([marker(),marker(verdict,author=actor)])
+    def test_ambiguous_edited_or_nonfinal(self):
+        for bad in [
+            marker(body=f'<!-- adversarial-review sha={SHA} verdict=INVALID -->'),
+            marker(body='<!-- adversarial-review verdict=APPROVE -->'),
+            marker(body=f'<!-- adversarial-review sha={SHA} verdict=APPROVE -->\n<!-- adversarial-review sha={SHA} verdict=BLOCK -->'),
+            marker(editor=OWNER),marker(lastEditedAt='2027-01-01T00:00:00Z'),
+            {k:v for k,v in marker().items() if k!='editor'},
+            {k:v for k,v in marker().items() if k!='lastEditedAt'},
+            marker(body=f'quote <!-- adversarial-review sha={SHA} verdict=APPROVE -->'),
+            marker(body=f'<!-- adversarial-review sha={SHA} verdict=APPROVE -->\nquoted text')
+        ]:
+            with self.subTest(bad=bad),self.assertRaises(Hold): self.fence([bad])
+        self.fence([marker(),marker(body=f'<!-- adversarial-review sha={"b"*40} verdict=INVALID -->',author=OWNER)])
+    def test_exact_owner_refs(self):
+        for refs in [[],['human/*'],['human/other'],['human/feature','human/feature'],['source/feature'],['human/feature/'],['human/../feature']]:
+            with self.subTest(refs=refs),self.assertRaises(Hold): verify_owner_branch('human/feature',refs)
+        verify_owner_branch('human/feature',['human/feature'])
+        with self.assertRaises(Hold): verify_owner_branch('source/feature',['human/feature'])
+    def test_control_path_fence(self):
+        for name in ['package.json','mobile/package.json','yarn.lock','ios/App.xcodeproj/project.pbxproj','ios/App.entitlements','ios/project.yml','fastlane/Fastfile','build.gradle','settings.gradle.kts','android/app/build.gradle','android/app/src/main/AndroidManifest.xml','android/gradlew','Gemfile.lock','release-features.json']:
+            for files in [[{'filename':name}],[{'filename':'src/ordinary','previous_filename':name}]]:
+                with self.subTest(name=name),self.assertRaises(Hold): verify_files(pr(),files,[])
+
 if __name__=='__main__': unittest.main()
