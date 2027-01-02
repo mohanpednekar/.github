@@ -613,7 +613,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Add the build to the internal dev group
-        uses: mohanpednekar/.github/actions/testflight-groups@c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56
+        uses: mohanpednekar/.github/actions/testflight-groups@77389caee6ce999e6ed66d3ecda765797bcffaf3
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -649,7 +649,7 @@ jobs:
         if: needs.upload.outputs.tvos-build != ''
         continue-on-error: true
         timeout-minutes: 30
-        uses: mohanpednekar/.github/actions/testflight-groups@c0d77a668d6353e35ab4d1fc9d43cda1a06c0b56
+        uses: mohanpednekar/.github/actions/testflight-groups@77389caee6ce999e6ed66d3ecda765797bcffaf3
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
