@@ -45,19 +45,74 @@ function token(env) {
   return `${head}.${body}.${signature.toString('base64url')}`;
 }
 
+// Preserve a bounded, complete HTTP error witness for the one reviewed
+// rejected-write case. Missing/truncated/malformed bodies never qualify.
+const ERROR_BYTES = 4096;
+class AscHttpError extends Error {
+  constructor(method, path, status, text, complete) {
+    super(`App Store Connect ${method} ${path} failed: ${status} ${text.slice(0, 300)}`);
+    this.method = method;
+    this.path = path;
+    this.status = status;
+    this.responseText = complete ? text : null;
+  }
+}
+async function boundedError(response) {
+  if (!response.body) return { text: '', complete: true };
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return { text: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)), complete: true };
+      const remaining = ERROR_BYTES - size;
+      if (value.byteLength > remaining) {
+        chunks.push(Buffer.from(value.subarray(0, remaining)));
+        await reader.cancel();
+        return { text: Buffer.concat(chunks).toString('utf8'), complete: false };
+      }
+      chunks.push(Buffer.from(value)); size += value.byteLength;
+    }
+  } finally { reader.releaseLock(); }
+}
+function exactMissingBuild(error, method, path, id) {
+  if (!(error instanceof AscHttpError) || error.method !== method || error.path !== path ||
+      error.status !== 404 || typeof error.responseText !== 'string' ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return false;
+  try {
+    const payload = JSON.parse(error.responseText);
+    // Match the observed standard ASCII error shape, stripping whitespace
+    // outside strings only. This rejects duplicate/escaped keys, noncanonical
+    // strings, non-JSON data, extra errors and ambiguous/mixed responses.
+    const compact = error.responseText.replace(/"(?:\\.|[^"\\])*"|[ \t\r\n]+/g, m => m.startsWith('"') ? m : '');
+    if (compact !== JSON.stringify(payload) || Object.keys(payload).join(',') !== 'errors' ||
+        !Array.isArray(payload.errors) || payload.errors.length !== 1) return false;
+    const item = payload.errors[0];
+    return Object.keys(item).sort().join(',') === 'code,detail,id,status,title' &&
+      typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 128 &&
+      item.status === '404' && item.code === 'NOT_FOUND' &&
+      item.title === 'The specified resource does not exist' &&
+      item.detail === `There is no resource of type 'builds' with id '${id}'`;
+  } catch { return false; }
+}
+
 export function client(env) {
-  return async function asc(path, { method = 'GET', body } = {}) {
+  return async function asc(path, { method = 'GET', body, deadline } = {}) {
     let url = `${API}${path}`;
     const out = [];
     for (;;) {
+      const remaining = deadline === undefined ? 30_000 : Math.min(30_000, deadline - Date.now());
+      if (!(remaining > 0)) throw new Error('TestFlight distribution deadline reached.');
       const response = await fetch(url, {
         method,
         headers: { Authorization: `Bearer ${token(env)}`, 'Content-Type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(Math.max(1, Math.floor(remaining))),
       });
       if (!response.ok) {
-        throw new Error(`App Store Connect ${method} ${path} failed: ${response.status} ${(await response.text()).slice(0, 300)}`);
+        const { text, complete } = await boundedError(response);
+        throw new AscHttpError(method, path, response.status, text, complete);
       }
       if (response.status === 204) return [];
       const json = await response.json();
@@ -104,27 +159,115 @@ async function ensureInGroup(asc, group, buildId) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function distribute(asc, env, version, number) {
+// Only distribute uses this recovery; Nightly and exact promotion retain
+// their original one-attempt helper and existing admission rules.
+const MAX_DISTRIBUTION_POSTS = 3;
+export async function distribute(asc, env, version, number, timing = { now: Date.now, sleep }) {
   if (!versionPattern.test(version) || !numberPattern.test(number)) throw new Error('Need an exact version (x.y.z) and build number.');
-  const deadline = Number(env.TESTFLIGHT_WAIT_DEADLINE) || Date.now() + 55 * 60_000;
-  const app = await appId(asc, required(env, 'BUNDLE_ID'));
-  const group = await internalGroup(asc, app, required(env, 'TESTFLIGHT_DEV_GROUP'));
+  const { now, sleep: pause } = timing;
+  const deadline = env.TESTFLIGHT_WAIT_DEADLINE === undefined || env.TESTFLIGHT_WAIT_DEADLINE === ''
+    ? now() + 55 * 60_000 : Number(env.TESTFLIGHT_WAIT_DEADLINE);
+  if (!Number.isSafeInteger(deadline)) throw new Error('Invalid TestFlight distribution deadline.');
+  const appName = required(env, 'BUNDLE_ID');
+  const groupName = required(env, 'TESTFLIGHT_DEV_GROUP');
+  let newestObserved = null;
+  const expired = () => now() >= deadline;
+  const timeout = () => new Error(`${groupName} did not list ${version} (${number}) in time. ` +
+    `Newest build observed in the group: ${newestObserved ? newestObserved.attributes.version : 'none observed'}.`);
+  const bounded = async (path, options) => {
+    if (expired()) throw timeout();
+    const value = await asc(path, { ...options, deadline });
+    if (expired()) throw timeout();
+    return value;
+  };
+  const app = await appId(bounded, appName);
+  const group = await internalGroup(bounded, app, groupName);
   const query = `/v1/builds?filter[app]=${app}&filter[version]=${number}&filter[preReleaseVersion.version]=${version}&limit=2`;
-  while (Date.now() < deadline) {
-    const builds = await asc(query);
+  const relation = `/v1/betaGroups/${group.id}/relationships/builds`;
+  let targetId = null, writes = 0, acknowledged = false;
+  let manualAllowed = group.attributes.hasAccessToAllBuilds === false;
+
+  const listed = async () => {
+    const builds = await groupBuilds(bounded, group);
+    newestObserved = newestAny(builds);
+    return builds.some(b => b.id === targetId);
+  };
+  const finish = () => console.log(`${groupName} lists ${version} (${number}).`);
+  const currentGroup = async () => {
+    const fresh = await internalGroup(bounded, app, groupName);
+    if (fresh.id !== group.id) throw new Error('The internal Dev group identity changed.');
+    if (typeof fresh.attributes.hasAccessToAllBuilds !== 'boolean') throw new Error('Internal Dev group distribution mode is unknown.');
+    if (fresh.attributes.hasAccessToAllBuilds !== false) manualAllowed = false;
+    return fresh;
+  };
+  function validateItem(b, direct = false) {
+    if (direct && (b.type !== 'builds' || b.id !== targetId)) throw new Error('Direct build identity differs from selected build.');
+    if (b.attributes?.version !== number || typeof b.id !== 'string' || !b.id)
+      throw new Error('Exact App Store Connect build identity mismatch.');
+    if (targetId !== null && b.id !== targetId) throw new Error('Exact App Store Connect build ID changed.');
+    const state = b.attributes.processingState;
+    if (state === 'INVALID' || state === 'FAILED') throw new Error(`Apple marked build ${version} (${number}) ${state}.`);
+    if (state === 'VALID' && b.attributes.expired !== false) throw new Error('Exact App Store Connect build is expired or expiry is unknown.');
+    return state;
+  }
+  async function directReady() {
+    // Verify the resource itself, not just the list's possibly stale index.
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(targetId))
+      throw new Error('Exact build has an invalid resource ID.');
+    const path = `/v1/builds/${targetId}`;
+    let exact;
+    try { exact = await bounded(path); }
+    catch (error) {
+      if (exactMissingBuild(error, 'GET', path, targetId)) return false;
+      throw error;
+    }
+    if (validateItem(exact, true) !== 'VALID') return false;
+    const owner = await bounded(path + '/app');
+    if (owner?.type !== 'apps' || owner.id !== app) throw new Error('Exact build belongs to a different app.');
+    const prerelease = await bounded(path + '/preReleaseVersion');
+    if (prerelease?.type !== 'preReleaseVersions' || typeof prerelease.id !== 'string' ||
+        !prerelease.id || prerelease.attributes?.version !== version)
+      throw new Error('Exact build belongs to a different prerelease version.');
+    return true;
+  }
+
+  while (!expired()) {
+    const builds = await bounded(query);
     if (builds.length > 1) throw new Error(`Ambiguous build ${version} (${number}) in App Store Connect.`);
-    const state = builds[0]?.attributes.processingState;
-    if (state === 'FAILED' || state === 'INVALID') throw new Error(`Apple marked build ${version} (${number}) ${state}.`);
-    if (state === 'VALID' && await ensureInGroup(asc, group, builds[0].id)) {
-      console.log(`${group.attributes.name} lists ${version} (${number}).`);
-      return;
+    const state = builds[0] ? validateItem(builds[0]) : undefined;
+    if (state === 'VALID') {
+      if (targetId === null) targetId = builds[0].id;
+      await currentGroup();
+      if (await listed()) { finish(); return; }
+      // A successful write may become visible later. It never authorizes
+      // another POST. Automatic/unknown-mode groups are also GET-only.
+      if (manualAllowed && !acknowledged && !expired() && await directReady()) {
+        // Re-verify the exact app/group and absence immediately before each
+        // possible write. No alternate build or group can be substituted.
+        if (await appId(bounded, appName) !== app) throw new Error('The App Store Connect app identity changed.');
+        await currentGroup();
+        if (await listed()) { finish(); return; }
+        if (manualAllowed && !expired()) {
+          writes += 1;
+          try {
+            await bounded(relation, { method: 'POST', body: { data: [{ type: 'builds', id: targetId }] } });
+            acknowledged = true;
+          } catch (error) {
+            // Existing lost-response readback remains; absence after an
+            // ambiguous write is NOT evidence that it did not happen.
+            if (!expired() && await listed()) { finish(); return; }
+            if (!exactMissingBuild(error, 'POST', relation, targetId) || writes >= MAX_DISTRIBUTION_POSTS) throw error;
+            // Only the exact explicit missing-build rejection may become
+            // eligible after a later fresh direct resource and membership read.
+          }
+          if (acknowledged && !expired() && await listed()) { finish(); return; }
+        }
+      }
     }
     console.log(`Waiting for ${version} (${number}): ${state ?? 'not listed yet'}.`);
-    await sleep(POLL_MS);
+    if (!expired()) await pause(Math.min(POLL_MS, deadline - now()));
   }
-  const newest = newestAny(await groupBuilds(asc, group));
-  throw new Error(`${group.attributes.name} did not list ${version} (${number}) in time. ` +
-    `Newest build in the group: ${newest ? newest.attributes.version : 'none'}.`);
+  throw timeout();
 }
 
 export async function promoteNightly(asc, env) {
