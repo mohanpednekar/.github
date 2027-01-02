@@ -1,6 +1,7 @@
 // One durable admission controller for every registered macOS workflow.
 // No signing secrets leave the application repositories.
 import { randomUUID } from 'node:crypto';
+import { ExhaustedTransientRead } from './read-transport.mjs';
 import { projectContract, deferralContract, recoveryContract } from './project-contracts.mjs';
 export { devGates } from './project-contracts.mjs';
 
@@ -436,7 +437,18 @@ export async function tick({state, projects, api, save, now=Date.now(), manual, 
   // started Mac-bearing workflow is still running. No job is ever cancelled.
   for (const p of projects) {
     const workflows=[...new Set([...p.tasks.map(t=>t.workflow),...(p.watchWorkflows||[])])];
-    if (await api.hasActive(p.repository,workflows)) return {status:'legacy-active',repository:p.repository};
+    try {
+      if (await api.hasActive(p.repository,workflows)) return {status:'legacy-active',repository:p.repository};
+    } catch (error) {
+      // An explicitly idle automatic tick has not acquired a lease or written
+      // any state. Exhausted transient GETs cannot prove the global Mac guard,
+      // so admit nobody, preserve the slot, and let the existing bounded drain
+      // poll (or relay at its budget). Never handle writes, identity/auth errors,
+      // active settlement, or the initial registration of a manual request here.
+      if (!manual && state.active===null && error instanceof ExhaustedTransientRead)
+        return {status:'provider-read-unavailable',repository:p.repository,phase:'idle-active-check'};
+      throw error;
+    }
   }
   let candidates=[];
   for (const p of projects) {

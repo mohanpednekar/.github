@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { retryRead } from './read-transport.mjs';
+import { retryRead, ExhaustedTransientRead } from './read-transport.mjs';
 const socket = () => Object.assign(new TypeError('fetch failed'),{cause:{code:'UND_ERR_SOCKET'}});
 const status = code => Object.assign(new Error('provider failed'),{status:code});
 
@@ -23,6 +23,23 @@ test('bounded retries on 502/503/504 and read timeouts then fail closed',async()
   n=0;
   assert.equal(await retryRead(async()=>{if(++n<3)throw new DOMException('timeout','TimeoutError');return 'ok';},{sleep:async()=>{}}),'ok');
   assert.equal(n,3);
+});
+test('only exhausted transient GET failures carry the distinct safe-read type',async()=>{
+  let attempts=0;
+  await assert.rejects(retryRead(async()=>{attempts++;throw status(503);},{
+    method:'GET',pathname:'/repos/owner/app?credential=private',sleep:async()=>{}
+  }),error=>error instanceof ExhaustedTransientRead && error.status===503 &&
+    error.path==='/repos/owner/app' && !error.message.includes('credential'));
+  assert.equal(attempts,3);
+  for(const method of ['POST','PUT','PATCH','DELETE']) {
+    const err=status(503);
+    await assert.rejects(retryRead(async()=>{throw err},{method,sleep:async()=>assert.fail('never retry a mutation')}),
+      error=>error===err && !(error instanceof ExhaustedTransientRead));
+  }
+  for(const err of [status(403),status(429),new Error('identity mismatch')]) {
+    await assert.rejects(retryRead(async()=>{throw err},{sleep:async()=>assert.fail('hard failure cannot retry')}),
+      error=>error===err && !(error instanceof ExhaustedTransientRead));
+  }
 });
 test('ambiguous state save, dispatch, retry, or any non-GET remains exactly once',async()=>{
   for(const method of ['POST','PUT','PATCH','DELETE','HEAD','get']) {

@@ -13,6 +13,18 @@ function transient(error) {
     RETRYABLE_IO.has(error?.cause?.code ?? error?.code);
 }
 
+// Only the bounded GET transport creates this type. A caller may recognize
+// exhausted safe reads without confusing an arbitrary 503 from a mutation.
+export class ExhaustedTransientRead extends Error {
+  constructor(error, pathname) {
+    const path=pathname.split('?')[0];
+    super('Transient provider GET '+path+' unavailable after 3 attempts');
+    this.name='ExhaustedTransientRead';
+    this.status=error?.status;
+    this.path=path;
+  }
+}
+
 export async function retryRead(operation, {
   method='GET', pathname='', sleep=defaultSleep, report=()=>{},
 }={}) {
@@ -21,7 +33,8 @@ export async function retryRead(operation, {
   for (let attempt=1;;attempt++) {
     try { return await operation(); }
     catch(error) {
-      if (method!=='GET' || attempt>=3 || !transient(error)) throw error;
+      if (method!=='GET' || !transient(error)) throw error;
+      if (attempt>=3) throw new ExhaustedTransientRead(error,pathname);
       // Do not log credential values, raw exceptions, URLs or query parameters.
       report({method, path:pathname.split('?')[0], attempt,
         reason: RETRYABLE_HTTP.has(error?.status) ? 'transient-http' : 'transient-network'});
