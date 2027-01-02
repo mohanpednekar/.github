@@ -22,15 +22,18 @@ cannot depend on a part yet keeps its copy until it can.
   Check, Reveal.
 - Undo, Erase and overwriting are the same act. In solo and friendly play, corrections add no extra time or
   score penalty; ordinary elapsed time continues according to the clock rules.
-- Ranked leagues alone retain correction time penalties: taking back the latest entry or move is free, again
-  after every new move. Taking back earlier ones adds 1 second of time, then 2, and so on, and that count
-  carries on for the whole game; existing ranked tier multipliers and puzzle-specific ranked schedules remain
-  unchanged. Notes and crosses never add penalties, and corrections never cost currency in any mode.
+- Ranked leagues alone apply a fixed time penalty for each qualifying correction: +1 second at ranks 1–4,
+  +2 seconds at ranks 5–7, +3 seconds at ranks 8–9, and +4 seconds at rank 10. The penalty never escalates
+  with the number of corrections. Taking back the latest entry or move is free, again after every new move,
+  except where an existing puzzle-specific ranked rule defines the free allowance or counts individual removed
+  edges. Preserve those qualifying correction rules and charge the fixed rank rate for each qualifying unit.
+  Notes and crosses never add penalties, and corrections never cost currency in any mode.
 - In solo play, Check says how much is wrong and offers to remove incorrect entries if the player chooses.
   Removing them adds no correction time or score penalty. Existing Hint and Check purchase rules are unchanged;
   Hint and Check remain barred in competition, including friendly matches.
-- Apply the new correction policy to new play; existing results and existing matches retain their original
-  rules and records. Friendly play has no optional correction-penalty mode.
+- Apply the new correction policy to new play; existing results, matches and ranked attempts retain their
+  original rules and records. Never mix old and new correction rules within the same ranked contest; use its
+  frozen rules version until it ends. Friendly play has no optional correction-penalty mode.
 - **How to play** is beside the title, one tap away, and opens by itself the first time a player meets a puzzle
   type. **Restart** sits next to it in solo play, with a destructive confirmation.
 
