@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectContract } from './project-contracts.mjs';
+import { retryRead, ExhaustedTransientRead } from './read-transport.mjs';
 import { tick, readConfig, emptyState, canRetry, devReceiptPresent, devReceiptIdentity, exactDevGreen, devGates, devDeferred } from './controller.mjs';
 const config=readConfig(JSON.stringify(['alpha','beta'].map(repo=>({repository:'owner/'+repo,tasks:[
   {id:'dev',workflow:'dev.yml',trigger:'change'},
@@ -48,6 +49,84 @@ test('legacy chain blocks any admission and no HEAD lookups',async()=>{
   assert.equal((await f.step()).status,'legacy-active');
   assert.deepEqual(f.calls,[['legacy','owner/alpha']]);
 });
+const unavailable503=()=>retryRead(async()=>{
+  throw Object.assign(new Error('temporary provider failure'),{status:503});
+},{method:'GET',pathname:'/repos/owner/alpha',sleep:async()=>{}});
+
+test('exhausted idle active-check GET defers globally without state writes, then fresh poll admits',async()=>{
+  for(const failedRepo of ['owner/alpha','owner/beta']) {
+    const f=fixture(), before=structuredClone(f.state);
+    const original=f.api.hasActive;
+    f.api.hasActive=async(repo,files)=>{
+      if(repo===failedRepo) return unavailable503();
+      return original(repo,files);
+    };
+    assert.deepEqual(await f.step(),{status:'provider-read-unavailable',repository:failedRepo,phase:'idle-active-check'});
+    assert.deepEqual(f.state,before);
+    assert.equal(f.stored,undefined);
+    assert.deepEqual(f.calls,failedRepo==='owner/alpha'?[]:[['legacy','owner/alpha']],
+      'cannot inspect or grant another candidate while any global guard is unavailable');
+    f.api.hasActive=original;
+    assert.equal((await f.step()).status,'dispatched');
+    assert.equal(f.state.active.repository,'owner/alpha');
+    assert.equal(f.calls.filter(c=>c[0]==='dispatch').length,1);
+  }
+});
+
+test('persistent exhausted idle GET polls within existing budget, then permits one normal relay only',async()=>{
+  const {drain,shouldRelay}=await import('./controller.mjs');
+  const f=fixture(), before=structuredClone(f.state), reports=[];
+  let clock=0, polls=0;
+  f.api.hasActive=async()=>{polls++;return unavailable503()};
+  const result=await drain({now:()=>clock,budgetMs:180000,pollMs:60000,watchIdle:true,
+    pause:async ms=>{clock+=ms},step:manual=>f.step({manual}),report:r=>reports.push(r)});
+  assert.equal(clock,180000);assert.equal(polls,3);
+  assert.equal(result.status,'provider-read-unavailable');
+  assert.deepEqual(reports.map(r=>r.status),Array(3).fill('provider-read-unavailable'));
+  assert.deepEqual(f.state,before);assert.equal(f.stored,undefined);
+  assert.deepEqual(f.calls,[],'no slot, lease, request or product dispatch during outage');
+  assert.equal(shouldRelay(result,false),true,'existing single normal relay when no controller is already queued');
+  assert.equal(shouldRelay(result,true),false,'never add a relay when a controller is waiting');
+});
+
+test('idle active check does not soften auth, rate-limit, identity, raw or ambiguous write failures',async()=>{
+  for(const [err,method,transport] of [
+    [Object.assign(new Error('auth denied'),{status:401}),'GET',true],
+    [Object.assign(new Error('forbidden'),{status:403}),'GET',true],
+    [Object.assign(new Error('rate limited'),{status:429}),'GET',true],
+    [new Error('identity mismatch'),'GET',true],
+    [Object.assign(new Error('ambiguous write'),{status:503}),'POST',true],
+    [Object.assign(new Error('untagged 503'),{status:503}),'GET',false],
+  ]) {
+    const f=fixture(), before=structuredClone(f.state);
+    f.api.hasActive=async()=>transport
+      ? retryRead(async()=>{throw err},{method,sleep:async()=>assert.fail('must not retry hard failure or write')})
+      : Promise.reject(err);
+    await assert.rejects(f.step(),e=>e===err);
+    assert.deepEqual(f.state,before);assert.equal(f.stored,undefined);assert.deepEqual(f.calls,[]);
+  }
+});
+
+test('exhausted GET outside explicit automatic idle scan remains a hard failure',async()=>{
+  const active=fixture();await active.step();
+  const before=structuredClone(active.state);active.calls.length=0;
+  active.api.run=unavailable503;
+  await assert.rejects(active.step(),error=>error instanceof ExhaustedTransientRead);
+  assert.deepEqual(active.state,before);assert.deepEqual(active.calls,[]);
+  const invalid=fixture();delete invalid.state.active;invalid.api.hasActive=unavailable503;
+  await assert.rejects(invalid.step(),error=>error instanceof ExhaustedTransientRead);
+  assert.equal(invalid.stored,undefined);assert.deepEqual(invalid.calls,[]);
+  const manual=fixture();manual.api.hasActive=unavailable503;
+  const request={id:'100',repository:'owner/beta',task:'screenshots',at:now};
+  await assert.rejects(manual.step({manual:request}),error=>error instanceof ExhaustedTransientRead);
+  assert.deepEqual(manual.state.manual,[request],'existing manual registration remains durable');
+  assert.equal(manual.state.active,null);
+  assert.deepEqual(manual.calls,[['save',undefined]],'no product dispatch or lease');
+  const later=fixture();later.api.head=unavailable503;
+  await assert.rejects(later.step(),error=>error instanceof ExhaustedTransientRead);
+  assert.equal(later.stored,undefined);
+});
+
 test('lost dispatch response is recovered by exact unique run name, no duplicate dispatch',async()=>{
   const f=fixture();f.api.dispatch=async()=>{throw Error('network')};
   await assert.rejects(f.step(),/network/);
